@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## Unreleased
+## 0.10.2 — 2026-12-26
 
 - **Fixed (data loss):** two stores over one quarantine purged each other's entries: an entry does not say which store it came from, and each store swept all of them by its own rows, so an object a row of the other store referenced again was purged instead of restored. `filestorage:gc` now refuses to run (a dry run too) and `filestorage:check` fails when two local stores resolve to one `quarantinePath`, or when two stores of any kind list the same entry. Give every store a quarantine of its own.
 - **Fixed (data loss):** the plain `Storage` — reachable by its class name beside a deduplicating backend — deleted the object of a file whose bytes other rows shared. `Storage` takes an optional `?BlobLedgerInterface $ledger` (core DI passes the bound one), and `remove()` refuses such a file with a `RemoveException` before anything is deleted.
