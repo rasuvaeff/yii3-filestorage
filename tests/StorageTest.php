@@ -529,10 +529,29 @@ final class StorageTest
      * stall rides on the upload's own stream, which is what the hash loop
      * reads; MIME detection rewinds it, so the loop still meets the stall.
      */
+    /**
+     * The type is read before anything else, so a body that stalls inside the
+     * sniff window writes nothing: no object, no row.
+     */
+    public function anUploadThatStallsWhileItsTypeIsReadWritesNothing(): void
+    {
+        $upload = Upload::fromStream(StallingStream::after(str_repeat('a', 600), 100), 'thing.txt', $this->factory);
+
+        try {
+            $this->storage()->add($upload);
+            Assert::true(actual: false, message: 'add() should have refused');
+        } catch (StoreException $e) {
+            Assert::same($e->getMessage(), 'Could not sniff upload: the stream returned no bytes before EOF');
+        }
+
+        Assert::same($this->store->paths(), []);
+    }
+
     public function hashingRefusesAStreamThatStallsMidRead(): void
     {
-        $storage = $this->storage(integrityHashMaxBytes: 1_000);
-        $upload = Upload::fromStream(StallingStream::midStream('hello'), 'thing.txt', $this->factory);
+        $storage = $this->storage(integrityHashMaxBytes: 10_000);
+        // past the sniff window, so that the stall is the hashing's to meet
+        $upload = Upload::fromStream(StallingStream::after(str_repeat('a', 5_000), 4_096), 'thing.txt', $this->factory);
 
         Expect::exception(StoreException::class)
             ->withMessageContaining('Could not hash upload: the stream returned no bytes before EOF');

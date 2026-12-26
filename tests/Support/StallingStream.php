@@ -36,7 +36,16 @@ final class StallingStream implements StreamInterface
     private function __construct(
         private readonly string $body,
         private readonly bool $jumpToEndOnStall,
+        private readonly int $stallAt = 0,
     ) {}
+
+    /**
+     * Reads normally up to `$bytes`, returns '' once there, then goes on.
+     */
+    public static function after(string $body, int $bytes): self
+    {
+        return new self($body, jumpToEndOnStall: false, stallAt: $bytes);
+    }
 
     /**
      * The first read returns '' mid-stream; reads after it behave normally.
@@ -139,6 +148,13 @@ final class StallingStream implements StreamInterface
     #[Override]
     public function read(int $length): string
     {
+        if (!$this->stalled && $this->position < $this->stallAt) {
+            $chunk = substr($this->body, $this->position, max(0, min($length, $this->stallAt - $this->position)));
+            $this->position += \strlen($chunk);
+
+            return $chunk;
+        }
+
         if (!$this->stalled) {
             $this->stalled = true;
             if ($this->jumpToEndOnStall) {

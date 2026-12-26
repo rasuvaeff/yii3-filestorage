@@ -9,6 +9,7 @@ use Rasuvaeff\Yii3Filestorage\Policy\GifReader;
 use Rasuvaeff\Yii3Filestorage\Policy\ImageDimensions;
 use Rasuvaeff\Yii3Filestorage\Stream\StreamReader;
 use Rasuvaeff\Yii3Filestorage\Tests\Support\Gif;
+use Rasuvaeff\Yii3Filestorage\Tests\Support\Ico;
 use Rasuvaeff\Yii3Filestorage\Tests\Support\Jpeg;
 use Rasuvaeff\Yii3Filestorage\Tests\Support\ShortReadingStream;
 use Rasuvaeff\Yii3Filestorage\Tests\Support\Tiff;
@@ -510,6 +511,113 @@ final class ImageDimensionsTest
         ];
     }
 
+    /**
+     * Readers disagree about a tag written twice: libtiff keeps the first,
+     * this walk kept the last. A decoy `1x1` after the real size hid a
+     * 60000x60000 image from the pixel limit. The largest value wins.
+     */
+    #[DataProvider('repeatedTiffTagProvider')]
+    public function aRepeatedTiffTagIsMeasuredByItsLargestValue(string $entries, int $count): void
+    {
+        $bytes = 'MM' . pack('nN', 42, 8) . pack('n', $count) . $entries . pack('N', 0);
+
+        Assert::same($this->tiff($bytes), [60_000, 60_000]);
+    }
+
+    public static function repeatedTiffTagProvider(): iterable
+    {
+        $tag = static fn(int $tag, int $value): string => pack('nnNN', $tag, 4, 1, $value);
+
+        yield 'the decoy after the real size' => [
+            $tag(256, 60_000) . $tag(257, 60_000) . $tag(256, 1) . $tag(257, 1),
+            4,
+        ];
+        yield 'the decoy before the real size' => [
+            $tag(256, 1) . $tag(257, 1) . $tag(256, 60_000) . $tag(257, 60_000),
+            4,
+        ];
+        yield 'only the width repeated' => [$tag(256, 60_000) . $tag(257, 60_000) . $tag(256, 1), 3];
+        yield 'only the height repeated' => [$tag(256, 60_000) . $tag(257, 1) . $tag(257, 60_000), 3];
+    }
+
+    // ---- ICO ----------------------------------------------------------------
+
+    /**
+     * The directory of an icon is a claim; the image it points at is what a
+     * decoder opens. `getimagesize()` reads the claim: a 12000x12000 PNG
+     * behind an entry that said 1x1 was measured as 1x1.
+     *
+     * @param array{int, int} $expected
+     */
+    #[DataProvider('icoProvider')]
+    public function anIconIsMeasuredByTheImagesItHolds(string $bytes, array $expected): void
+    {
+        Assert::same($this->ico($bytes), $expected);
+        Assert::same(ImageDimensions::measure($this->factory->createStream($bytes), 'image/x-icon'), $expected);
+    }
+
+    public static function icoProvider(): iterable
+    {
+        yield 'a PNG larger than its entry says' => [Ico::of([[1, 1, Ico::png(12_000, 12_000)]]), [12_000, 12_000]];
+        yield 'a bitmap larger than its entry says' => [Ico::of([[1, 1, Ico::bitmap(4_000, 3_000)]]), [4_000, 3_000]];
+        yield 'a bitmap with a longer header' => [Ico::of([[16, 16, Ico::bitmap(16, 16, headerSize: 124)]]), [16, 16]];
+        yield 'the largest of several' => [
+            Ico::of([[16, 16, Ico::png(16, 16)], [1, 1, Ico::bitmap(500, 400)], [32, 32, Ico::png(32, 32)]]),
+            [500, 400],
+        ];
+        yield 'of two equal areas the first' => [Ico::of([[4, 1, Ico::png(4, 1)], [2, 2, Ico::png(2, 2)]]), [4, 1]];
+        yield 'a cursor' => [Ico::of([[32, 32, Ico::png(32, 32)]], type: 2), [32, 32]];
+        yield 'a bitmap one row high' => [Ico::of([[1, 1, pack('VVV', 40, 7, 1) . str_repeat("\x00", 28)]]), [7, 1]];
+        yield 'a bitmap stored top down' => [
+            Ico::of([[1, 1, pack('VVV', 40, 7, 0xFFFFFFFF - 19) . str_repeat("\x00", 28)]]),
+            [7, 10],
+        ];
+    }
+
+    public static function icoUndeterminedProvider(): iterable
+    {
+        $entry = static fn(int $size, int $offset): string => pack('CCCCvvVV', 1, 1, 0, 0, 1, 32, $size, $offset);
+
+        yield 'not an icon' => [str_repeat("\x00", 4) . pack('v', 1) . $entry(24, 22) . Ico::png(8, 8)];
+        yield 'reserved bytes set' => [pack('vvv', 1, 1, 1) . $entry(24, 22) . Ico::png(8, 8)];
+        yield 'no images' => [pack('vvv', 0, 1, 0)];
+        yield 'a header cut short' => [pack('vv', 0, 1)];
+        yield 'a directory cut short' => [pack('vvv', 0, 1, 2) . $entry(24, 38)];
+        yield 'an image inside the directory' => [pack('vvv', 0, 1, 1) . $entry(24, 6) . Ico::png(8, 8)];
+        yield 'an image past the end' => [pack('vvv', 0, 1, 1) . $entry(24, 1_000)];
+        yield 'an image cut short' => [pack('vvv', 0, 1, 1) . $entry(24, 22) . substr(Ico::png(8, 8), 0, 20)];
+        yield 'neither a PNG nor a bitmap' => [Ico::of([[1, 1, str_repeat('x', 40)]])];
+        yield 'a bitmap header of an unknown size' => [Ico::of([[1, 1, Ico::bitmap(8, 8, headerSize: 16)]])];
+        yield 'a PNG without its header chunk' => [Ico::of([[1, 1, "\x89PNG\r\n\x1a\n" . pack('N', 13) . 'IDAT' . str_repeat("\x00", 13)]])];
+        yield 'a PNG of no width' => [Ico::of([[1, 1, Ico::png(0, 8)]])];
+        yield 'a bitmap of no height' => [Ico::of([[1, 1, Ico::bitmap(8, 0)]])];
+        yield 'a bitmap of negative width' => [Ico::of([[1, 1, pack('VVV', 40, 0xFFFFFFFF, 16) . str_repeat("\x00", 28)]])];
+        yield 'one readable image and one that is not' => [
+            Ico::of([[8, 8, Ico::png(8, 8)], [1, 1, str_repeat('x', 40)]]),
+        ];
+    }
+
+    #[DataProvider('icoUndeterminedProvider')]
+    public function whatTheIconWalkCannotFollowIsUndetermined(string $bytes): void
+    {
+        Assert::null($this->ico($bytes));
+    }
+
+    public function moreIconImagesThanTheCapAreUndetermined(): void
+    {
+        $images = array_fill(0, ImageDimensions::MAX_ICO_IMAGES + 1, [8, 8, Ico::png(8, 8)]);
+
+        Assert::null($this->ico(Ico::of($images)));
+        Assert::same($this->ico(Ico::of(\array_slice($images, 1))), [8, 8]);
+    }
+
+    public function anIconIsAlwaysMeasuredOrRefused(): void
+    {
+        Assert::true(ImageDimensions::isParseable('image/vnd.microsoft.icon'));
+        Assert::true(ImageDimensions::isParseable('image/x-icon'));
+        Assert::false(ImageDimensions::isParseable('image/bmp'));
+    }
+
     #[DataProvider('tiffUndeterminedProvider')]
     public function whatTheTiffWalkCannotFollowIsUndetermined(string $bytes): void
     {
@@ -547,6 +655,14 @@ final class ImageDimensionsTest
     private function gif(string $bytes): ?array
     {
         return ImageDimensions::measure($this->factory->createStream($bytes), 'image/gif');
+    }
+
+    /**
+     * @return array{int, int}|null
+     */
+    private function ico(string $bytes): ?array
+    {
+        return ImageDimensions::measure($this->factory->createStream($bytes), 'image/vnd.microsoft.icon');
     }
 
     /**

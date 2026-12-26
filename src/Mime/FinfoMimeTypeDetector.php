@@ -7,6 +7,7 @@ namespace Rasuvaeff\Yii3Filestorage\Mime;
 use finfo;
 use InvalidArgumentException;
 use Override;
+use Rasuvaeff\Yii3Filestorage\Exception\StoreException;
 use Rasuvaeff\Yii3Filestorage\Stream\StreamReader;
 use Rasuvaeff\Yii3Filestorage\Upload;
 
@@ -54,7 +55,15 @@ final readonly class FinfoMimeTypeDetector implements MimeTypeDetectorInterface
         $stream = $upload->stream();
         // Read in full: one read() may legally return a fragment of the window.
         $bytes = StreamReader::readUpTo($stream, $this->sniffBytes);
+        // An empty read before the end is a stalled body. Its fragment is not
+        // the window: classifying it would put the type of the first bytes
+        // that happened to arrive into the row.
+        $stalled = \strlen($bytes) < $this->sniffBytes && !$stream->eof();
         $stream->rewind();
+
+        if ($stalled) {
+            throw new StoreException('Could not sniff upload: the stream returned no bytes before EOF');
+        }
 
         if ($bytes === '') {
             return null;
