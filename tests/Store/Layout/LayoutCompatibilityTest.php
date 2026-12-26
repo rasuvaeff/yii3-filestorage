@@ -7,6 +7,9 @@ namespace Rasuvaeff\Yii3Filestorage\Tests\Store\Layout;
 use InvalidArgumentException;
 use Nyholm\Psr7\Factory\Psr17Factory;
 use Override;
+use Rasuvaeff\Understudy\Arg;
+use Rasuvaeff\Understudy\Invocation;
+use Rasuvaeff\Understudy\Understudy;
 use Rasuvaeff\Yii3Filestorage\Exception\InvalidConfigException;
 use Rasuvaeff\Yii3Filestorage\File;
 use Rasuvaeff\Yii3Filestorage\Path\ContentAddressedKeyGeneratorInterface;
@@ -28,6 +31,8 @@ use Testo\Codecov\Covers;
 use Testo\Data\DataProvider;
 use Testo\Expect;
 use Testo\Test;
+
+use function Rasuvaeff\Understudy\when;
 
 /**
  * Review 1.0 A1: the key generator and the layout are configured in two
@@ -133,13 +138,14 @@ final class LayoutCompatibilityTest
      */
     public function theBareNameIsProbedWhenAnotherExtensionGivesTheSameKey(): void
     {
-        $keys = new class implements ContentAddressedKeyGeneratorInterface {
-            #[Override]
-            public function generate(string $scope, string $sha256, ?string $extension = null): string
-            {
-                return (new FlatSha256KeyGenerator())->generate($scope, $sha256, $extension === null ? null : 'jpg');
-            }
-        };
+        $keys = Understudy::for(ContentAddressedKeyGeneratorInterface::class);
+        when(static fn(): string => $keys->generate(Arg::any(), Arg::any(), Arg::any()))->answers(
+            static fn(Invocation $call): string => (new FlatSha256KeyGenerator())->generate(
+                (string) $call->arg('scope'),
+                (string) $call->arg('sha256'),
+                $call->arg('extension') === null ? null : 'jpg',
+            ),
+        );
 
         Assert::string((string) LayoutCompatibility::contentKeysProblem($keys, $this->broadFlatLayout()))
             ->contains('.jpg" would also remove "probe/ab/cd/abcd' . str_repeat('0', 60) . '", the same content');
@@ -150,17 +156,9 @@ final class LayoutCompatibilityTest
      */
     public function theBareNameIsProbedWhenAnotherExtensionIsRefused(): void
     {
-        $keys = new class implements ContentAddressedKeyGeneratorInterface {
-            #[Override]
-            public function generate(string $scope, string $sha256, ?string $extension = null): string
-            {
-                if ($extension === 'bin') {
-                    throw new InvalidArgumentException('no bin here');
-                }
-
-                return (new FlatSha256KeyGenerator())->generate($scope, $sha256, $extension);
-            }
-        };
+        $keys = Understudy::delegate(ContentAddressedKeyGeneratorInterface::class, new FlatSha256KeyGenerator());
+        when(static fn(): string => $keys->generate(Arg::any(), Arg::any(), 'bin'))
+            ->throws(new InvalidArgumentException('no bin here'));
 
         Assert::string((string) LayoutCompatibility::contentKeysProblem($keys, $this->broadFlatLayout()))
             ->contains('.jpg" would also remove "probe/ab/cd/abcd' . str_repeat('0', 60) . '", the same content');
@@ -173,29 +171,18 @@ final class LayoutCompatibilityTest
     #[DataProvider('oneWayProvider')]
     public function aLayoutThatTakesTheOtherExtensionOneWayOnlyIsAProblem(bool $broadForJpg): void
     {
-        $layout = new readonly class ($broadForJpg, $this->broadFlatLayout()) implements ObjectLayoutInterface {
-            public function __construct(private bool $broadForJpg, private ObjectLayoutInterface $broad) {}
+        $broad = $this->broadFlatLayout();
+        $layout = Understudy::delegate(ObjectLayoutInterface::class, new FlatSiblingLayout());
+        when(static fn(): ObjectSet => $layout->deletion(Arg::any()))->answers(
+            static function (Invocation $call) use ($broad, $broadForJpg): ObjectSet {
+                $object = $call->arg('object');
+                \assert($object instanceof StoredObjectId);
 
-            #[Override]
-            public function derivativePath(File $file, DerivativeDescriptor $derivative): string
-            {
-                return (new FlatSiblingLayout())->derivativePath($file, $derivative);
-            }
-
-            #[Override]
-            public function ownerOf(StoredObjectId $object): string
-            {
-                return (new FlatSiblingLayout())->ownerOf($object);
-            }
-
-            #[Override]
-            public function deletion(StoredObjectId $object): ObjectSet
-            {
-                return str_ends_with($object->relativePath, '.jpg') === $this->broadForJpg
-                    ? $this->broad->deletion($object)
+                return str_ends_with($object->relativePath, '.jpg') === $broadForJpg
+                    ? $broad->deletion($object)
                     : (new FlatSiblingLayout())->deletion($object);
-            }
-        };
+            },
+        );
 
         Assert::string((string) LayoutCompatibility::contentKeysProblem(new FlatSha256KeyGenerator(), $layout))
             ->contains('the same content stored under another extension');
@@ -428,27 +415,18 @@ final class LayoutCompatibilityTest
      */
     private function broadFlatLayout(): ObjectLayoutInterface
     {
-        return new class implements ObjectLayoutInterface {
-            #[Override]
-            public function derivativePath(File $file, DerivativeDescriptor $derivative): string
-            {
-                return (new FlatSiblingLayout())->derivativePath($file, $derivative);
-            }
-
-            #[Override]
-            public function ownerOf(StoredObjectId $object): string
-            {
-                return (new FlatSiblingLayout())->ownerOf($object);
-            }
-
-            #[Override]
-            public function deletion(StoredObjectId $object): ObjectSet
-            {
+        $layout = Understudy::delegate(ObjectLayoutInterface::class, new FlatSiblingLayout());
+        when(static fn(): ObjectSet => $layout->deletion(Arg::any()))->answers(
+            static function (Invocation $call): ObjectSet {
+                $object = $call->arg('object');
+                \assert($object instanceof StoredObjectId);
                 $name = basename($object->relativePath);
 
                 return ObjectSet::siblings(\dirname($object->relativePath), strstr($name, '.', before_needle: true) ?: $name);
-            }
-        };
+            },
+        );
+
+        return $layout;
     }
 
     private function bucketLayout(): ObjectLayoutInterface
