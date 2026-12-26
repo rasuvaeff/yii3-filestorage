@@ -231,6 +231,7 @@ final readonly class FileSystemStore implements
         $relativePath = $pathGenerator->generate($groupName, $upload, $mediaType);
         $object = new StoredObjectId($relativePath);
         $this->assertOwned($object);
+        $this->assertNotStagingName($object->relativePath);
         $target = $this->rootPath . '/' . $object->relativePath;
 
         if (file_exists($target)) {
@@ -275,6 +276,7 @@ final readonly class FileSystemStore implements
     public function putIfAbsent(Upload $upload, StoredObjectId $object, int $maxBytes = 0): StoreResult
     {
         $this->assertOwned($object);
+        $this->assertNotStagingName($object->relativePath);
         $target = $this->rootPath . '/' . $object->relativePath;
         $declared = $upload->size();
         if ($maxBytes > 0 && $declared !== null && $declared > $maxBytes) {
@@ -442,6 +444,7 @@ final readonly class FileSystemStore implements
         int $maxBytes = 0,
     ): DerivativeObject {
         $relativePath = $this->derivativePath($file, $derivative);
+        $this->assertNotStagingName($relativePath);
         $target = $this->rootPath . '/' . (new StoredObjectId($relativePath))->relativePath;
 
         $directory = \dirname($target);
@@ -817,6 +820,23 @@ final readonly class FileSystemStore implements
             ) {
                 yield from $this->walk->paths($absolute, $prefix, $after);
             }
+        }
+    }
+
+    /**
+     * The staging suffix is this store's own: the inventory never lists such
+     * a name and the sweep of abandoned staging files removes it by age
+     * alone, so an object published under it would be deleted as a leftover.
+     *
+     * @throws StoreException
+     */
+    private function assertNotStagingName(string $relativePath): void
+    {
+        if (str_ends_with($relativePath, self::PARTIAL_SUFFIX)) {
+            throw new StoreException(
+                "Path \"{$relativePath}\" ends in \"" . self::PARTIAL_SUFFIX . "\", the suffix store \"{$this->name}\" "
+                . 'keeps for its staging files: an object under it would be swept as an abandoned write',
+            );
         }
     }
 

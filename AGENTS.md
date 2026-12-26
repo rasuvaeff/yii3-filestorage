@@ -171,7 +171,7 @@ trading away something real:
 | Console option casts and guards | `(bool) $input->getOption('apply')`, and the `isset() && is_string() && !== ''` chain in each `stringOption()` | Symfony already guarantees the type, so only the `!== ''` half is reachable — and that one *is* tested. The rest exists so psalm can narrow without a suppression |
 
 If a change makes a group disappear, raise `minMsi`. If a change adds an escaped
-mutant *outside* these groups the gate fails at 88 — that is the point. Do not
+mutant *outside* these groups the score drops towards the gate — that is the point. Do not
 ignore mutators to get past it; strengthen the assertion instead.
 
 Two assertions exist purely to kill subtle mutants and must not be weakened.
@@ -298,9 +298,19 @@ asserting only one half lets the operands be swapped undetected.
   fan-out one, which is never removed. Do not replace the memory with "remove
   any emptied parent": a writer creates a fan-out directory and then opens its
   file inside.
+- **The names a store uses itself are not names for objects.** `.part` is the
+  local store's staging suffix: a target ending in it is refused by `write()`,
+  `putIfAbsent()` and `writeDerivative()`, because the inventory never lists
+  such a name and the sweep of abandoned writes deletes it by age. Under
+  `DirectoryLayout` a derivative whose path would be the file's own
+  (`original.<same ext>`) is refused too — it was written over the original.
+- **A null or false from a store's read method means "not there".** A store
+  that cannot tell throws `StoreException`; answering null during an outage
+  makes every file look deleted.
 - **One quarantine per store.** An entry does not name its store, and every
   store sweeps what it lists by its own rows. `Store\SharedQuarantine` finds
-  two local stores over one directory and two stores listing the same entry;
+  two local stores over one directory — a `PublicFileSystemStore` counts, by
+  its `quarantinePath()` — and two stores listing the same entry;
   `gc` refuses the whole run (dry run too) and `check` fails. Do not turn the
   refusal into a warning: the purge it prevents is not reversible.
 - **The plain `Storage` asks the ledger before `remove()`.** With a
@@ -404,7 +414,7 @@ asserting only one half lets the operands be swapped undetected.
   gets *deleted*; here it only decides what gets printed, so the command runs
   and drops the two numbers it cannot stand behind.
 - **Two packages contributing `params['yiisoft/yii-console']['commands']` is
-  only safe because the runner merges `params` recursively.** Core names five
+  only safe because the runner merges `params` recursively.** Core names six
   commands there and `-db` names `filestorage:deduplicate`; without recursion
   `yiisoft/config` refuses the *top-level* key, not the leaf. Every Yii3
   application gets the recursion — `ApplicationRunner` constructs `Config` with

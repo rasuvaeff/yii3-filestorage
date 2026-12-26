@@ -10,6 +10,7 @@ use Rasuvaeff\Understudy\Arg;
 use Rasuvaeff\Understudy\Understudy;
 use Rasuvaeff\Yii3Filestorage\Exception\StoreException;
 use Rasuvaeff\Yii3Filestorage\Store\FileSystem\FileSystemStore;
+use Rasuvaeff\Yii3Filestorage\Store\FileSystem\PublicFileSystemStore;
 use Rasuvaeff\Yii3Filestorage\Store\Layout\ObjectSet;
 use Rasuvaeff\Yii3Filestorage\Store\MaintenanceStoreInterface;
 use Rasuvaeff\Yii3Filestorage\Store\SharedQuarantine;
@@ -19,6 +20,7 @@ use Rasuvaeff\Yii3Filestorage\Store\StoreRegistry;
 use Rasuvaeff\Yii3Filestorage\Test\InMemoryStore;
 use Testo\Assert;
 use Testo\Codecov\Covers;
+use Testo\Data\DataProvider;
 use Testo\Lifecycle\AfterTest;
 use Testo\Lifecycle\BeforeTest;
 use Testo\Test;
@@ -81,6 +83,43 @@ final class SharedQuarantineTest
         ]);
 
         Assert::string((string) SharedQuarantine::problem($stores))->contains('Stores "a" and "b" share the quarantine directory');
+    }
+
+    /**
+     * A public store wraps a local one; it is not one. Its quarantine is
+     * compared all the same — on an empty quarantine nothing else tells.
+     */
+    #[DataProvider('publicStoreProvider')]
+    public function aPublicStoreOverTheSameQuarantineIsAProblem(bool $firstPublic, bool $secondPublic): void
+    {
+        $a = $this->local('a', $this->base . '/q');
+        $b = $this->local('b', $this->base . '/q');
+        $stores = new StoreRegistry([
+            $firstPublic ? new PublicFileSystemStore($a, 'https://cdn.example.com/a') : $a,
+            $secondPublic ? new PublicFileSystemStore($b, 'https://cdn.example.com/b') : $b,
+        ]);
+
+        Assert::same(
+            SharedQuarantine::problem($stores),
+            'Stores "a" and "b" share the quarantine directory "' . realpath($this->base . '/q') . '"' . self::ADVICE,
+        );
+    }
+
+    public static function publicStoreProvider(): iterable
+    {
+        yield 'a public store after a local one' => [false, true];
+        yield 'a local store after a public one' => [true, false];
+        yield 'two public stores' => [true, true];
+    }
+
+    public function publicStoresWithQuarantinesOfTheirOwnAreSound(): void
+    {
+        $stores = new StoreRegistry([
+            new PublicFileSystemStore($this->local('a', $this->base . '/qa'), 'https://cdn.example.com/a'),
+            new PublicFileSystemStore($this->local('b', $this->base . '/qb'), 'https://cdn.example.com/b'),
+        ]);
+
+        Assert::null(SharedQuarantine::problem($stores));
     }
 
     public function aQuarantineOfItsOwnPerStoreIsSound(): void

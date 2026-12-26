@@ -439,7 +439,7 @@ object, or nothing.
 |---|---|
 | Policy rejects the upload | `PolicyViolationException`; nothing written |
 | Invalid metadata, group name or other caller field | `InvalidArgumentException`; nothing written |
-| Group's `maxBytes` crossed while copying | `UploadSizeException` (a `PolicyViolationException` and a `SizeLimitExceededException`); the partial object is removed |
+| Group's `maxBytes` crossed by a body of unknown length | `UploadSizeException` (a `PolicyViolationException` and a `SizeLimitExceededException`); the partial object is removed |
 | Anything failing after the write (metadata save, an unusable store answer) | `AddException`; the object is deleted on a best-effort basis |
 | Object delete fails after the row is gone | `RemoveException`; the object is an orphan for `filestorage:gc` |
 
@@ -721,7 +721,7 @@ Assert::same($store->bytesAt($file->relativePath), 'hello');
 | Media type | Only `finfo` output is authoritative. The client-supplied type is kept for diagnostics and never reaches a policy, a path, or a response header. A body that stalls inside the sniff window (an empty read before its end) is a `StoreException` and writes nothing: the type of the fragment that did arrive is not the type of the file |
 | Paths | Always generated, never taken from a request. `StoredObjectId` rejects `..`, NUL, backslashes and absolute paths; local stores re-check containment with `realpath()` after resolving, so a planted symlink cannot read outside the root |
 | Original filename | Metadata only. It never enters a path; `Upload` looks at its first 4 KiB only (plus the extension), removes control characters, bidi and other invisible format characters (except the zero-width joiner and non-joiner) and line/paragraph separators, and cuts it to 255 characters |
-| Ingress size | A non-seekable upload is spooled with a finite cap; stores enforce the group's `maxBytes` *while copying* and remove partial output |
+| Ingress size | A non-seekable upload is spooled with a finite cap; nothing over the group's `maxBytes` is left published: a local store stops the copy at the cap, a remote one may check after the upload and delete |
 | Decompression bombs | `maxPixels` is checked from the image header; JPEG is walked marker by marker, so metadata padding cannot hide the frame header; a GIF frame larger than its screen is refused; a TIFF directory is found wherever it sits. A JPEG/PNG/GIF/WebP/TIFF whose dimensions cannot be established is refused; other formats are measured from a 256 KiB prefix only. Pixels are never decoded |
 | Active content | One list, `Mime\ActiveMediaTypes` (scriptable tier: HTML, XHTML, SVG, XML and any `+xml` type, XSLT, MathML, JavaScript, RSS/Atom; plugin tier: PDF, Flash), one instance configured by the `activeMediaTypes` parameter. `DeliveryPolicyRegistry` carries it, so `DeliveryOptions` forces `attachment` for all of them and a presigned URL never serves them inline; `check` refuses all but the plugin tier on public URLs; `ExtensionMap` stores scriptable types as `.bin` |
 | Content-addressed public paths | A deduplicated object's key is the SHA-256 of its bytes (`blobs/ab/cd/<sha>.<ext>`). On a public store anyone holding the same bytes can compute the URL and learn whether the site stores them — and fetch them. Random keys (128 bits) are not guessable; content keys are guessable by design. Keep groups whose files are private out of a content-addressed public store |

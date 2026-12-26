@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+- **Fixed (data loss):** the shared-quarantine refusal of 0.10.2 did not see a `PublicFileSystemStore`: it wraps a local store and is not one, so two stores over one empty quarantine passed `filestorage:check` and `filestorage:gc` when either was public. `PublicFileSystemStore::quarantinePath()` is new, and the check compares it.
+- **Fixed (data loss):** a derivative called `original` with the file's own extension got the file's path under `DirectoryLayout`, and a store wrote the rendition over the original. The layout refuses it (a `StoreException` from a store). `original` in another format is a derivative like any other.
+- **Fixed (data loss):** a local store published an object under a name ending in `.part` — its own staging suffix, reachable through a custom path generator, an extension override or a derivative with that extension. The inventory never listed it and `gc --orphans` deleted it by age as an abandoned write. `write()`, `putIfAbsent()` and `writeDerivative()` refuse such a target.
+- Contract wording, no behaviour change: `StoreInterface::exists()`, `size()`, `lastModified()`, `stream()` and `RangeReadableStoreInterface::streamRange()` declare `StoreException` — null and false mean the object is not there, a store that cannot tell throws. `write()` and `writeDerivative()` require that nothing over `$maxBytes` is left published, not that the bytes be counted while copying. The clause about stores written before 0.10 is gone: a store's cap is an `UploadSizeException`, `UploadTooLargeException` belongs to the ingress.
+- Docs: stale docblocks of `BlobLease`, `PathGeneratorInterface`, `DerivativeAwareStoreInterface` and `UploadPolicy`; the help of `gc --min-age` and `--retention` names the params their defaults come from.
+
 ## 0.10.3 — 2026-12-26
 
 - **Fixed:** an orphaned key with a derivative named after `original.*` (`thumb-v1.webp`) left its directory behind, empty, on every `gc --orphans`: the derivative leaves last, and its name does not say that the directory is a key directory. `FileSystemStore` now remembers, for the length of one run, the key directories whose original it quarantined, and the last file to leave takes the directory along. A derivative that outlives the run still leaves it.

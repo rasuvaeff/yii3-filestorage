@@ -14,11 +14,13 @@ use Rasuvaeff\Yii3Filestorage\Upload;
  * turned into silent sharing. Content-addressed keys are a separate contract,
  * {@see ContentAddressedKeyGeneratorInterface}, owned by the dedup path.
  *
- * Every implementation emits `<…segments…>/<key>/original.<ext>` — a directory
- * per stored file, never a bare filename. That layout is what lets a derivative
- * live next to its original (`<key>/thumb.webp`) with no schema change, and it
- * is why deleting a file is one directory operation. It is persisted in
- * `File::$relativePath`, so it cannot change after the first release.
+ * The built-in generators emit `<…segments…>/<key>/original.<ext>` — a
+ * directory per stored file, the shape of the default `DirectoryLayout`: a
+ * derivative lives next to its original (`<key>/thumb.webp`) and deleting a
+ * file is one directory operation. A generator has to fit the layout of the
+ * store it writes to ({@see \Rasuvaeff\Yii3Filestorage\Store\Layout\LayoutCompatibility}
+ * checks the pair), and what it returns is persisted in `File::$relativePath`:
+ * a path already written stays where it is, whatever the generator does later.
  *
  * @api
  */
