@@ -499,7 +499,8 @@ Rules:
    and an object is a candidate only when older than `--min-age` (default `PT1H`)
    from that moment; an object with no timestamp never is. Orphans go to the
    quarantine for `--retention` (an emptied `DirectoryLayout` key directory is
-   removed). Once a store's walk is complete, `.part` files not written to for
+   removed, also by a derivative that leaves after its `original.*` in the
+   same run). Once a store's walk is complete, `.part` files not written to for
    `--min-age` are removed (JSON `abandonedPartials`). The cursor is per store:
    cron one sweep per `--store`. A `--limit` used up before the sweep →
    `orphanSweepSkipped: true`.

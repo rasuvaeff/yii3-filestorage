@@ -10,6 +10,7 @@ use Rasuvaeff\Yii3Filestorage\Command\GcCommand;
 use Rasuvaeff\Yii3Filestorage\Exception\StoreException;
 use Rasuvaeff\Yii3Filestorage\Path\RandomPathGenerator;
 use Rasuvaeff\Yii3Filestorage\Store\FileSystem\FileSystemStore;
+use Rasuvaeff\Yii3Filestorage\Store\FileSystem\InventoryWalk;
 use Rasuvaeff\Yii3Filestorage\Store\FileSystem\PublicFileSystemStore;
 use Rasuvaeff\Yii3Filestorage\Store\Layout\FlatSiblingLayout;
 use Rasuvaeff\Yii3Filestorage\Store\StoredObject;
@@ -36,6 +37,7 @@ use Yiisoft\Files\FileHelper;
 #[Test]
 #[Covers(FileSystemStore::class)]
 #[Covers(PublicFileSystemStore::class)]
+#[Covers(InventoryWalk::class)]
 final class FileSystemStoreInventoryTest
 {
     private const array TREE = [
@@ -260,6 +262,30 @@ final class FileSystemStoreInventoryTest
         Assert::true(is_file($this->base . '/root/match-cards/m1.png'));
         Assert::true(is_file($this->base . '/root/.htaccess'));
         Assert::false(is_file($this->base . '/root/blobs/ab/cd/' . str_repeat('a', 64) . '.jpg'), 'the store\'s own orphan is swept');
+    }
+
+    /**
+     * The whole sweep, on a real disk and the default layout: an orphaned key
+     * with derivatives on both sides of `original.*` leaves no directory.
+     */
+    public function theOrphanSweepLeavesNoEmptyKeyDirectory(): void
+    {
+        $this->place(
+            'docs/ab/cd/key1/original.jpg',
+            'docs/ab/cd/key1/thumb-v1.webp',
+            'docs/ab/cd/key2/large-v1.webp',
+            'docs/ab/cd/key2/original.jpg',
+        );
+        $store = new FileSystemStore('u', $this->base . '/root', $this->factory, quarantinePath: $this->base . '/quarantine');
+        $clock = new MovableClock(new \DateTimeImmutable('+1 day'));
+
+        $tester = new CommandTester(new GcCommand(new StoreRegistry([$store]), new MemoryRepository(), $clock));
+        $status = $tester->execute(['--apply' => true, '--orphans' => true]);
+
+        Assert::same($status, Command::SUCCESS);
+        Assert::false(is_dir($this->base . '/root/docs/ab/cd/key1'));
+        Assert::false(is_dir($this->base . '/root/docs/ab/cd/key2'));
+        Assert::true(is_dir($this->base . '/root/docs/ab/cd'));
     }
 
     public function withoutOwnedPrefixesTheHtaccessStillSurvives(): void

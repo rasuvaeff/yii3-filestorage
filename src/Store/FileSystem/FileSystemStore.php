@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Rasuvaeff\Yii3Filestorage\Store\FileSystem;
 
+use ArrayObject;
 use DateTimeImmutable;
 use InvalidArgumentException;
 use Override;
@@ -120,6 +121,17 @@ final readonly class FileSystemStore implements
     /** @var list<non-empty-string> Sorted as directories, none inside another. */
     private array $ownedPrefixes;
 
+    private InventoryWalk $walk;
+
+    /**
+     * Key directories whose owning file this instance moved into the
+     * quarantine while other files were still inside. The only state here,
+     * and only a hint: {@see self::removeOwnedDirectory()}.
+     *
+     * @var ArrayObject<string, true>
+     */
+    private ArrayObject $releasedKeyDirectories;
+
     /**
      * @param string $rootPath Created when missing.
      * @param string|null $quarantinePath Created when missing. Outside the root,
@@ -171,6 +183,8 @@ final readonly class FileSystemStore implements
         $this->layout = $layout ?? new DirectoryLayout();
         $this->ownedPrefixes = $this->validatePrefixes($name, $ownedPrefixes);
         $this->quarantinePath = $quarantinePath === null ? null : $this->resolveQuarantine($quarantinePath);
+        $this->walk = new InventoryWalk(self::PARTIAL_SUFFIX);
+        $this->releasedKeyDirectories = new ArrayObject();
     }
 
     #[Override]
@@ -663,7 +677,7 @@ final readonly class FileSystemStore implements
             }
 
             $objects = [];
-            foreach ($this->walk($quarantine . '/' . $token, '') as $relativePath) {
+            foreach ($this->walk->paths($quarantine . '/' . $token, '') as $relativePath) {
                 $objects[] = new StoredObjectId($relativePath);
             }
             if ($objects === []) {
@@ -780,16 +794,15 @@ final readonly class FileSystemStore implements
     private function inventory(?string $after): iterable
     {
         if ($this->ownedPrefixes === []) {
-            yield from $this->walk($this->rootPath, '', $after);
+            yield from $this->walk->paths($this->rootPath, '', $after);
 
             return;
         }
 
+        // A prefix that sorts wholly before the cursor is not skipped here: the
+        // walk lists its top directory once and skips every entry, which costs
+        // one listing and needs no second copy of the rule.
         foreach ($this->ownedPrefixes as $prefix) {
-            if ($after !== null && $this->wholeSubtreeIsBefore($prefix, $after)) {
-                continue;
-            }
-
             $absolute = $this->rootPath . '/' . $prefix;
             // A prefix reached through a symlinked parent resolves elsewhere.
             // Compared with `/` on both sides: realpath() answers `\` on
@@ -802,18 +815,9 @@ final readonly class FileSystemStore implements
                 && $resolved !== null
                 && str_replace('\\', '/', $resolved) === str_replace('\\', '/', $absolute)
             ) {
-                yield from $this->walk($absolute, $prefix, $after);
+                yield from $this->walk->paths($absolute, $prefix, $after);
             }
         }
-    }
-
-    /**
-     * True when every path under `$relative/` — and `$relative` itself —
-     * sorts at or before the cursor, so the walk need not look inside.
-     */
-    private function wholeSubtreeIsBefore(string $relative, string $after): bool
-    {
-        return strcmp($relative . '/', $after) < 0 && !str_starts_with($after, $relative . '/');
     }
 
     /**
@@ -955,7 +959,7 @@ final readonly class FileSystemStore implements
                 return [];
             }
 
-            return is_dir($absolute) ? [...$this->walk($absolute, $set->path)] : [$set->path];
+            return is_dir($absolute) ? [...$this->walk->paths($absolute, $set->path)] : [$set->path];
         }
 
         $directory = $set->directory();
@@ -988,6 +992,13 @@ final readonly class FileSystemStore implements
      * it: a `DirectoryLayout` key directory (review 1.0 pass 2, maintenance
      * N11). Never a fan-out directory: a writer creates one and then opens its
      * file inside, and removing it in between fails the upload.
+     *
+     * The sweep quarantines every orphan as an entry of its own, and a
+     * derivative named after `original.*` (`thumb-v1.webp`) leaves last. By
+     * its name alone its directory cannot be told from a fan-out one, so the
+     * key directories whose owner already left are remembered for as long as
+     * this instance lives — one `gc` run. A derivative that outlives the run
+     * (too new, or cut off by `--limit`) leaves an empty directory behind.
      */
     private function removeOwnedDirectory(string $path): void
     {
@@ -996,14 +1007,37 @@ final readonly class FileSystemStore implements
             return;
         }
 
+        $directory = substr($path, 0, $slash);
+
         try {
             $deletion = $this->layout->deletion(new StoredObjectId($path));
         } catch (\InvalidArgumentException) {
+            // Not a file that owns its directory: a derivative, or a flat
+            // key. Its directory goes only when it is a key directory, and
+            // the one proof of that is having seen the owner leave it.
+            if (isset($this->releasedKeyDirectories[$directory])) {
+                $this->removeReleasedKeyDirectory($directory);
+            }
+
             return;
         }
 
-        if ($deletion->isTree() && $deletion->path === substr($path, 0, $slash)) {
-            $this->removeEmptyDirectories($this->rootPath . '/' . $deletion->path);
+        if ($deletion->isTree() && $deletion->path === $directory) {
+            $this->releasedKeyDirectories[$directory] = true;
+            $this->removeReleasedKeyDirectory($directory);
+        }
+    }
+
+    /**
+     * Removes the directory once it is empty and forgets it; while files are
+     * left it stays remembered, so that the last of them takes it along.
+     */
+    private function removeReleasedKeyDirectory(string $directory): void
+    {
+        $this->removeEmptyDirectories($this->rootPath . '/' . $directory);
+
+        if (!is_dir($this->rootPath . '/' . $directory)) {
+            unset($this->releasedKeyDirectories[$directory]);
         }
     }
 
@@ -1152,80 +1186,6 @@ final readonly class FileSystemStore implements
         }
 
         return $written;
-    }
-
-    /**
-     * Stable, resumable, depth-first walk, ordered so that a `strcmp()` cursor
-     * over full relative paths can skip forward through it safely.
-     *
-     * With a cursor, an entry whose whole subtree sorts before it is skipped
-     * before it is even stat()ed, and only the directories on the cursor's
-     * own path are listed again: resuming a page costs the depth of the tree,
-     * not everything before the cursor (review 1.0 B10). Paths at or before
-     * the cursor may still be yielded; the caller filters them.
-     *
-     * Hidden entries — a name starting with `.` — are never part of a store:
-     * no generator emits one, and `.htaccess` under a web root is the
-     * application's (review 1.0 B2).
-     *
-     * @return iterable<int, non-empty-string>
-     */
-    private function walk(string $absolute, string $prefix, ?string $after = null): iterable
-    {
-        $entries = @scandir($absolute);
-        if ($entries === false) {
-            return;
-        }
-
-        /** @var array<string, array{string, string, bool}> $ordered */
-        $ordered = [];
-        foreach ($entries as $entry) {
-            if ($entry === '' || $entry[0] === '.' || str_ends_with($entry, self::PARTIAL_SUFFIX)) {
-                continue;
-            }
-            if (str_contains($entry, '\\')) {
-                // No path of this store holds a backslash ({@see StoredObjectId}),
-                // so a name with one is somebody else's — and listing it used
-                // to end `gc --orphans` on every run.
-                continue;
-            }
-
-            $relative = $prefix === '' ? $entry : $prefix . '/' . $entry;
-            if ($after !== null && $this->wholeSubtreeIsBefore($relative, $after)) {
-                continue;
-            }
-
-            $path = $absolute . '/' . $entry;
-            if (is_link($path)) {
-                // A symlink is not an object of this store, and following one
-                // would let the inventory walk out of the root.
-                continue;
-            }
-
-            // Sorted by the string that will actually appear in a relative
-            // path, which for a directory ends in its separator. `scandir()`
-            // orders by bare name, so a directory `a` precedes a file `a.txt`
-            // — while `strcmp()` over full paths puts `a.txt` before `a/x.txt`,
-            // because `.` is 0x2E and `/` is 0x2F. The cursor in objects()
-            // compares full paths, so a walk ordered any other way makes it
-            // skip `a.txt` on every page after the one holding `a/x.txt`, and
-            // the object silently drops out of the inventory for good.
-            $isDirectory = is_dir($path);
-            $ordered[$isDirectory ? $entry . '/' : $entry] = [$entry, $path, $isDirectory];
-        }
-
-        ksort($ordered, SORT_STRING);
-
-        foreach ($ordered as [$entry, $path, $isDirectory]) {
-            $relative = $prefix === '' ? $entry : $prefix . '/' . $entry;
-            \assert($relative !== '');
-
-            if ($isDirectory) {
-                yield from $this->walk($path, $relative, $after);
-            } else {
-                yield $relative;
-            }
-        }
     }
 
     /**
