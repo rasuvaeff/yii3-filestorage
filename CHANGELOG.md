@@ -5,6 +5,19 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+The last release with breaking changes before 1.0. **Read `UPGRADE.md`:** it has every manual step.
+
+- **Changed (contracts of stores, layouts, generators and repositories):** `putIfAbsent()` takes the media type, `temporaryDerivativeUrl()` the delivery options, `descriptor()` the file, `derivativePath()` an object instead of a file, `commit()` the grace period for the blob a repointed row leaves, `files()` a list of groups. `PathGeneratorInterface::generate()` no longer gets the upload. `ObjectSet::siblings()`, `$base` and `$file` are gone.
+- **Changed (commands):** `check`, `stat`, `verify` and `gc` report in one JSON envelope with `ok`, `errors`, `nextCursor` and `log`, and every key is there in every mode. `--limit` and `--max-scan` refuse zero. `backfill-hash` fails when a row could not be read, `gc` when a quarantine entry could not be settled. The default manifest of `import` is `runtime/filestorage-import.jsonl`; a run that finds only the old one refuses.
+- **Changed (exceptions):** `FileNotRemovedException` is new and means that nothing was removed; `RemoveException` only means that the row is gone and the object is left. An upload that cannot be read is an `UploadFailedException` everywhere before the store.
+- **Changed:** paths have one spelling: no empty or `.` segment, no trailing slash, at most 512 characters, UTF-8. The inventory passes over foreign names that break the rule.
+- **Changed:** a stored media type that is not one is delivered as `application/octet-stream` and as a download. `Mime\WellFormedMediaType` is the rule, and `DeliveryOptions` applies it for every package.
+- **Changed:** `Upload::fromDataUrl()` has no by-reference argument, the lists in `ActiveMediaTypes` and `ExtensionMap` are private, `StoreResult::$externalId` is defined as the backend's own identifier, `LayoutCompatibility::assertPaths()` and `pathsProblem()` need no stream factory, and the constructors of the commands are internal.
+- **Added:** `Url\ProxyUrlAwareStorageInterface` for facades that can mint proxy URLs through another generator, `Repository\BatchRepositoryInterface::findMany()`, `maxPixels` in the shipped `params`.
+- **Fixed:** `gc` read every row on every run to find the ones it may release; it asks for the groups the application owns. `verify` survives a row whose store cannot answer. `MemoryBlobLedger` leaked the blob a repointed row left.
+
 ## 0.10.4 — 2026-12-26
 
 - **Fixed (data loss):** the shared-quarantine refusal of 0.10.2 did not see a `PublicFileSystemStore`: it wraps a local store and is not one, so two stores over one empty quarantine passed `filestorage:check` and `filestorage:gc` when either was public. `PublicFileSystemStore::quarantinePath()` is new, and the check compares it.

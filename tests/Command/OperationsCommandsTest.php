@@ -10,6 +10,7 @@ use Rasuvaeff\Understudy\Arg;
 use Rasuvaeff\Understudy\Understudy;
 use Rasuvaeff\Yii3Filestorage\Command\BackfillHashCommand;
 use Rasuvaeff\Yii3Filestorage\Command\GcCommand;
+use Rasuvaeff\Yii3Filestorage\Command\Numbers;
 use Rasuvaeff\Yii3Filestorage\Command\StatCommand;
 use Rasuvaeff\Yii3Filestorage\Command\VerifyCommand;
 use Rasuvaeff\Yii3Filestorage\Exception\StoreException;
@@ -42,6 +43,7 @@ use Yiisoft\Test\Support\Clock\StaticClock;
 use function Rasuvaeff\Understudy\when;
 
 #[Test]
+#[Covers(Numbers::class)]
 #[Covers(GcCommand::class)]
 #[Covers(VerifyCommand::class)]
 #[Covers(BackfillHashCommand::class)]

@@ -24,7 +24,7 @@ final class DatePathGeneratorTest
     #[BeforeTest]
     public function setUp(): void
     {
-        $factory = new Psr17Factory();
+        new Psr17Factory();
         $this->clock = new MovableClock('2026-08-06T12:00:00.000000+00:00');
         $this->generator = new DatePathGenerator($this->clock, new Uuid7IdGenerator($this->clock));
     }

@@ -162,7 +162,7 @@ final class StatCommand extends Command
             // The logical half only: the physical figures a scoped walk
             // cannot know are simply absent from the object, the same
             // withholding the text mode prints a note about.
-            $this->maybeJson($input, $output, $log, true, $groups, $files, $bytes, null, 0, $windowed, $nextCursor);
+            $this->maybeJson($input, $output, $log, scoped: true, groups: $groups, files: $files, bytes: $bytes, paths: null, sharedBytes: 0, windowed: $windowed, nextCursor: $nextCursor);
 
             return Command::SUCCESS;
         }
@@ -186,7 +186,7 @@ final class StatCommand extends Command
                 self::human($sharedBytes),
             ));
 
-        $this->maybeJson($input, $output, $log, false, $groups, $files, $bytes, $paths, $sharedBytes, $windowed, $nextCursor);
+        $this->maybeJson($input, $output, $log, scoped: false, groups: $groups, files: $files, bytes: $bytes, paths: $paths, sharedBytes: $sharedBytes, windowed: $windowed, nextCursor: $nextCursor);
 
         return Command::SUCCESS;
     }

@@ -196,13 +196,13 @@ $file = $storage->add(Upload::fromDataUrl(
     'data:image/png;base64,' . $base64Payload,
     'logo.png',
     $streamFactory,
-    $clientHint, // the URL's media type claim, by reference — a hint, not a fact
     maxSpoolBytes: 5_242_880, // cap on the decoded payload; 0 = none
 ));
 ```
 
 `fromDataUrl()` accepts parameters (`;charset=utf-8`), any case of the type and
-of `;base64`; the hint comes back lower-cased.
+of `;base64`; the claimed type becomes `$upload->clientMediaTypeHint`, lower-cased.
+It is a hint, not a fact.
 
 The client's filename is normalised once, in `Upload`: control characters and
 bidi controls (U+202E turns `invoice<U+202E>gpj.exe` into a visible `invoiceexe.jpg`)
@@ -250,13 +250,11 @@ foreach ((new GroupFiles($repository, 'avatars'))() as $file) { /* ... */ }
 foreach ((new GroupFiles($repository, 'avatars', metadataKey: 'width'))() as $file) { /* ... */ }
 ```
 
-The same maintenance walk the commands use, filtered by group (and optionally
-by metadata-key presence). It takes the maintenance repository — the one
-`gc`/`stat` run through (`$repository instanceof MaintenanceRepositoryInterface`;
-every real backend has it, `Test\MemoryRepository` included). Honest about the cost: it pages the whole ledger —
-right for a backfill or an audit, wrong for a request. A backend that can
-filter natively should implement the same shape as a `WHERE`; this class is
-the contract that method would satisfy.
+The repository filters by group; a metadata key is filtered here, by presence. It
+takes the maintenance repository, the one `gc` and `stat` run through
+(`$repository instanceof MaintenanceRepositoryInterface`; every real backend has
+it, `Test\MemoryRepository` included). Every row of the group is read: right for a
+backfill or an audit, wrong for a request.
 
 ### Reading
 
@@ -291,7 +289,8 @@ to be public — that is what `urlFor()` is for.
 
 The proxy generator reads the tenant from the current request. A URL minted
 outside one — a queue job, a mail — takes a generator pinned to the file's
-tenant through `Storage::withProxyUrls()`, which returns a copy of the facade
+tenant through `withProxyUrls()` (`Url\ProxyUrlAwareStorageInterface`, which the
+facade and its decorators in this family implement). It returns a copy of the facade
 and leaves the shared one alone:
 
 ```php
@@ -441,7 +440,9 @@ object, or nothing.
 | Invalid metadata, group name or other caller field | `InvalidArgumentException`; nothing written |
 | Group's `maxBytes` crossed by a body of unknown length | `UploadSizeException` (a `PolicyViolationException` and a `SizeLimitExceededException`); the partial object is removed |
 | Anything failing after the write (metadata save, an unusable store answer) | `AddException`; the object is deleted on a best-effort basis |
+| The upload cannot be read: PHP refused it, or its body stops before the end | `UploadFailedException`; nothing written |
 | Object delete fails after the row is gone | `RemoveException`; the object is an orphan for `filestorage:gc` |
+| `remove()` is refused, or fails before anything is removed | `FileNotRemovedException`; the row and the object are both there |
 
 There is no `addMany()`. An atomic batch is impossible over a filesystem or an
 object store, and a method with that name would promise one. Loop over `add()`
@@ -457,7 +458,7 @@ or fake them without depending on the database package.
 
 Where a `BlobLedgerInterface` is bound, the plain `Storage` is still reachable
 by its class name, and its `remove()` deletes the object outright. So it asks
-the ledger first and refuses, with a `RemoveException`, a file whose path the
+the ledger first and refuses, with a `FileNotRemovedException`, a file whose path the
 ledger knows: those bytes may belong to other rows as well, and only the
 deduplicating storage can give up one reference. Remove through whatever is
 bound as `StorageInterface`.
@@ -504,7 +505,7 @@ generator meets a store; `-db`'s factory and `filestorage:check` do:
 use Rasuvaeff\Yii3Filestorage\Store\Layout\LayoutCompatibility;
 
 LayoutCompatibility::assertContentKeys($keys, $store);           // InvalidConfigException
-LayoutCompatibility::assertPaths($pathGenerator, $store, $streams);
+LayoutCompatibility::assertPaths($pathGenerator, $store);
 $problem = LayoutCompatibility::contentKeysProblem($keys, $store->layout()); // ?string
 ```
 
@@ -542,10 +543,9 @@ repository's filter, not a property of the object: a `File` read through a
 scoped repository belongs to the ambient tenant by construction, and one read
 from a maintenance entry point has no tenant to state. Code that runs outside
 a request — a queue job, a mail — names the tenant itself where it matters:
-`HmacProxyUrlGenerator::forScope()` with `Storage::withProxyUrls()`. Those
-live on the concrete classes on purpose, so `StorageInterface` and
-`ProxyUrlGeneratorInterface` stay free of tenancy for an installation that has
-none.
+`HmacProxyUrlGenerator::forScope()` with `withProxyUrls()`. Neither is part of
+`StorageInterface` or `ProxyUrlGeneratorInterface`, which stay free of tenancy
+for an installation that has none.
 
 ## Frozen decisions
 
@@ -718,7 +718,7 @@ Assert::same($store->bytesAt($file->relativePath), 'hello');
 
 | Boundary | Rule |
 |---|---|
-| Media type | Only `finfo` output is authoritative. The client-supplied type is kept for diagnostics and never reaches a policy, a path, or a response header. A body that stalls inside the sniff window (an empty read before its end) is a `StoreException` and writes nothing: the type of the fragment that did arrive is not the type of the file |
+| Media type | Only `finfo` output is authoritative. The client-supplied type is kept for diagnostics and never reaches a policy, a path, or a response header. A body that stalls inside the sniff window (an empty read before its end) is an `UploadFailedException` and writes nothing: the type of the fragment that did arrive is not the type of the file. A stored type that is not a media type (`Mime\WellFormedMediaType`) is delivered as `application/octet-stream`, as a download |
 | Paths | Always generated, never taken from a request. `StoredObjectId` rejects `..`, NUL, backslashes and absolute paths; local stores re-check containment with `realpath()` after resolving, so a planted symlink cannot read outside the root |
 | Original filename | Metadata only. It never enters a path; `Upload` looks at its first 4 KiB only (plus the extension), removes control characters, bidi and other invisible format characters (except the zero-width joiner and non-joiner) and line/paragraph separators, and cuts it to 255 characters |
 | Ingress size | A non-seekable upload is spooled with a finite cap; nothing over the group's `maxBytes` is left published: a local store stops the copy at the cap, a remote one may check after the upload and delete |
@@ -745,7 +745,7 @@ re-encode if the files will be served publicly.
 |---|---|
 | `filestorage:check` | Reports wiring, per-store layout and capabilities, tenancy and per-group rules; fails on an unsafe delivery combination, on tenant mode with no scoped resolver, on two stores that share one quarantine, and on a path generator that the store's layout cannot delete one by one; warns about a content-key generator the layout cannot delete one by one (on every store: only `-db` knows which store deduplication writes to, and its factory refuses the pair); warns about a `PublicFileSystemStore` owning its whole root or with no `webRoot`, about a content-key generator that ignores the tenant while a scope provider is bound, and about an application-owned group with no reference checker. Stores that are publicly readable list the `public` capability |
 | `filestorage:stat` | Counts and sizes by group, plus how much sharing has saved (physical figures withheld under tenancy) |
-| `filestorage:verify` | Reports rows whose object is missing; `--deep` re-reads each one and compares its hash — `corrupt` for wrong bytes or length, `unreadable` for a read cut short before EOF |
+| `filestorage:verify` | Reports rows whose object is missing; `--deep` re-reads each one and compares its hash — `corrupt` for wrong bytes or length, `unreadable` for a read cut short before EOF, or a store that could not answer |
 | `filestorage:backfill-hash` | Fills in `contentHash` on rows written before integrity hashing was on; a read cut short, or one whose length differs from the row, writes nothing |
 | `filestorage:gc` | Collects unreferenced shared blobs, and with `--orphans` sweeps objects no row points at and the `.part` files crashed writes left |
 | `filestorage:import <dir>` | Ingests a directory tree through the ordinary write path, skipping what a manifest says is already imported |
@@ -760,7 +760,19 @@ The four report commands (`check`, `stat`, `verify`, `gc`) take
 `--format=json`: stdout becomes exactly one machine-consumable object — stable
 keys, counts and rows instead of tables — and everything the text mode would
 have printed travels inside it under `log`, so a dashboard or a cron wrapper
-parses instead of scraping.
+parses instead of scraping. The envelope is the same for all four, and every key
+is there in every mode, null where there is nothing to report:
+
+| Key | Meaning |
+|---|---|
+| `ok` | The verdict of the run |
+| `errors` | Why the command refused or could not finish; a finding of `verify` is in its `problems` |
+| `nextCursor` | `{"store": …, "after": …}`, the options that resume the run, or null when it reached the end |
+| `log` | What text mode would have printed |
+
+`verify` exits non-zero on any finding, `backfill-hash` when a row could not be
+read, `gc` when it refused or left a quarantine entry unsettled. `--limit` and
+`--max-scan` take a positive whole number; zero is refused, not taken for "no limit".
 
 `verify`, `backfill-hash` and `stat` page by id and print where they stopped, so
 a table too large for one run is a sequence of bounded runs:
@@ -791,7 +803,7 @@ the first one — so with more than one store, cron the sweep per store:
 
 When `--limit` is used up by released rows and blobs, the sweep does not start
 and says so (`Orphan sweep skipped`, JSON `orphanSweepSkipped: true`) instead of
-reporting zero orphans.
+reporting zero orphans. `nextCursor` is null then too: nothing was walked.
 
 `gc`, `verify`, `backfill-hash` and `stat` need a backend implementing
 `MaintenanceRepositoryInterface` (`-db` does). `gc` additionally collects shared
@@ -843,7 +855,7 @@ the token starts with the Unix time of the quarantine.
 | `--store=<name>` | every store | Limit the orphan sweep to one store |
 | `--after=<path>` | — | Resume that store's sweep (needs `--orphans --store`) |
 | `--limit=N` | 1000 | Stop after N deletions (releases, blobs and orphans together) |
-| `--max-scan=N` | 0 (no limit) | Stop the sweep after examining N objects |
+| `--max-scan=N` | no limit | Stop the sweep after examining N objects |
 | `--min-age=<ISO 8601>` | `PT1H` | Minimum age of an orphan object or a released row |
 | `--retention=<ISO 8601>` | `P7D` | How long quarantined orphans and released files stay restorable |
 
@@ -877,7 +889,7 @@ overrode.
 | `--group` | `defaultGroup` | One group for the whole run. Different groups are different runs over different subdirectories |
 | `--store` | the default store | Which physical store to write to |
 | `--limit` | 1000 | Files per run. It bounds the work, not the memory — the listing is built and sorted up front, so it is proportional to the whole tree |
-| `--manifest` | `build/filestorage-import.jsonl` | Where completed imports are recorded, and read back to skip them |
+| `--manifest` | `runtime/filestorage-import.jsonl` | Where completed imports are recorded, and read back to skip them |
 
 **The manifest is what makes a second run safe.** `add()` has no natural key, so
 without it a re-run writes a second row *and* a second object for every file.

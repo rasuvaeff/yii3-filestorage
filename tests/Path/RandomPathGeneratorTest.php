@@ -24,12 +24,10 @@ use Testo\Test;
 #[Covers(RandomPathGenerator::class)]
 final class RandomPathGeneratorTest
 {
-    private Psr17Factory $factory;
-
     #[BeforeTest]
     public function setUp(): void
     {
-        $this->factory = new Psr17Factory();
+        new Psr17Factory();
     }
 
     /**
