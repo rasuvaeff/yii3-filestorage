@@ -212,6 +212,54 @@ final class GcSafetyTest
     }
 
     /**
+     * Where the application owns references, a row is released on the word of
+     * its checker, and a shared row's bytes are a blob. Purged at once, they
+     * were the one kind of released file a wrong checker lost for good: a
+     * unique object of the same group stayed restorable for the retention.
+     */
+    public function aCollectedBlobStaysRestorableWhereTheApplicationOwnsReferences(): void
+    {
+        [$file, $blob] = $this->scheduledBlob();
+        $this->store->corrupt($file->directory() . '/thumb.webp', 'thumb');
+
+        $json = $this->json(['--apply' => true], ledger: $this->ledger, references: new ListReferenceChecker());
+
+        Assert::same($json['blobsCollected'], 1);
+        Assert::null($this->ledger->find($blob));
+        Assert::same($this->store->paths(), []);
+        Assert::true($this->store->isQuarantined($file->relativePath));
+        Assert::true($this->store->isQuarantined($file->directory() . '/thumb.webp'));
+
+        // referenced again within the retention: back at once, derivatives too
+        $this->clock->advance(new DateInterval('P6D'));
+        $again = $this->json(
+            ['--apply' => true],
+            ledger: $this->ledger,
+            references: new ListReferenceChecker(['memory:' . $file->relativePath]),
+        );
+
+        Assert::same($again['quarantine'], ['restored' => 1, 'purged' => 0, 'kept' => 0, 'failed' => 0]);
+        Assert::same($this->store->bytesAt($file->relativePath), 'shared bytes');
+        Assert::same($this->store->bytesAt($file->directory() . '/thumb.webp'), 'thumb');
+    }
+
+    public function aCollectedBlobNobodyReferencesIsPurgedAfterTheRetention(): void
+    {
+        [$file] = $this->scheduledBlob();
+        $this->run(['--apply' => true], ledger: $this->ledger, references: new ListReferenceChecker());
+
+        $this->clock->advance(new DateInterval('P6D'));
+        $kept = $this->json(['--apply' => true], ledger: $this->ledger, references: new ListReferenceChecker());
+        $this->clock->advance(new DateInterval('P2D'));
+        $purged = $this->json(['--apply' => true], ledger: $this->ledger, references: new ListReferenceChecker());
+
+        Assert::same($kept['quarantine'], ['restored' => 0, 'purged' => 0, 'kept' => 1, 'failed' => 0]);
+        Assert::same($purged['quarantine'], ['restored' => 0, 'purged' => 1, 'kept' => 0, 'failed' => 0]);
+        Assert::false($this->store->isQuarantined($file->relativePath));
+        Assert::same($this->store->paths(), []);
+    }
+
+    /**
      * A collector that crashed between quarantine and commit leaves the blob
      * in `deleting` with an expired lease and its bytes in the quarantine.
      * The next run puts them back first; collecting them again is then an
@@ -392,6 +440,75 @@ final class GcSafetyTest
         );
         Assert::same($retention->getStatusCode(), Command::FAILURE);
         Assert::string($retention->getDisplay())->contains('Invalid --retention: expected an ISO 8601 duration such as P7D');
+    }
+
+    // ---- a quarantine two stores share ----------------------------------------
+
+    /**
+     * An entry does not name its store. With one directory for two stores,
+     * store `a` swept the entry of store `b` by its own rows: the object a row
+     * of `b` referenced again was purged instead of restored.
+     */
+    public function twoStoresOverOneQuarantineAreRefusedBeforeAnythingIsPurged(): void
+    {
+        $base = sys_get_temp_dir() . '/gc-shared-' . bin2hex(random_bytes(6));
+
+        try {
+            $a = new FileSystemStore('a', $base . '/a', $this->factory, quarantinePath: $base . '/q');
+            $b = new FileSystemStore('b', $base . '/b', $this->factory, quarantinePath: $base . '/q');
+            $path = 'docs/ab/cd/key1/original.jpg';
+            mkdir(\dirname($base . '/b/' . $path), 0o777, recursive: true);
+            file_put_contents($base . '/b/' . $path, 'live');
+            touch($base . '/b/' . $path, $this->clock->now()->getTimestamp() - 7200);
+
+            // the orphan of `b` goes into the quarantine while `b` runs alone
+            $this->run(['--orphans' => true, '--apply' => true], stores: new StoreRegistry([$b]));
+            Assert::false(is_file($base . '/b/' . $path));
+            // a row references it again, and the retention passes
+            $this->repository->save($this->row('back', $path, store: 'b'));
+            $this->clock->advance(new DateInterval('P8D'));
+
+            $both = $this->run(['--apply' => true, '--format' => 'json'], stores: new StoreRegistry([$a, $b]));
+
+            Assert::same($both->getStatusCode(), Command::FAILURE);
+            $json = $this->decode($both);
+            Assert::same(
+                $json['error'],
+                'Refusing to run: Stores "a" and "b" share the quarantine directory "' . realpath($base . '/q') . '". An entry '
+                . 'does not say which store it came from, so each store would purge the other\'s entries by its own rows. '
+                . 'Give every store a quarantine of its own.',
+            );
+            Assert::false(isset($json['quarantine']), 'nothing was swept');
+            Assert::same(\count(iterator_to_array($b->quarantined(), preserve_keys: false)), 1, 'the entry is still there');
+
+            // alone again, `b` restores what its row references
+            $alone = $this->json(['--apply' => true], stores: new StoreRegistry([$b]));
+
+            Assert::same($alone['quarantine'], ['restored' => 1, 'purged' => 0, 'kept' => 0, 'failed' => 0]);
+            Assert::same(file_get_contents($base . '/b/' . $path), 'live');
+        } finally {
+            FileHelper::removeDirectory($base);
+        }
+    }
+
+    public function aDryRunOverASharedQuarantineIsRefusedToo(): void
+    {
+        $base = sys_get_temp_dir() . '/gc-shared-' . bin2hex(random_bytes(6));
+
+        try {
+            $stores = new StoreRegistry([
+                new FileSystemStore('a', $base . '/a', $this->factory, quarantinePath: $base . '/q'),
+                new FileSystemStore('b', $base . '/b', $this->factory, quarantinePath: $base . '/q'),
+            ]);
+
+            $tester = $this->run([], stores: $stores);
+
+            Assert::same($tester->getStatusCode(), Command::FAILURE);
+            Assert::string($this->flatten($tester->getDisplay()))->contains('Refusing to run: Stores "a" and "b" share');
+            Assert::string($tester->getDisplay())->notContains('Dry run');
+        } finally {
+            FileHelper::removeDirectory($base);
+        }
     }
 
     // ---- layout -------------------------------------------------------------
@@ -1135,6 +1252,58 @@ final class GcSafetyTest
         Assert::same($json['blobsCollected'], 0);
         Assert::string($this->logText($json))->contains('the next run restores it');
         Assert::true($this->store->isQuarantined($file->relativePath));
+    }
+
+    /**
+     * The other place a restore can fail: after the row would not be deleted.
+     * The row failure is the one to report — the row still points at the
+     * bytes, so the next run restores them.
+     */
+    public function aFailedRestoreAfterAFailedRowDeleteStillReportsTheRowFailure(): void
+    {
+        $file = $this->stored('old', 'avatars', 'avatars/aa/old/original.jpg');
+        $this->clock->advance(new DateInterval('PT2H'));
+        $store = new InterleavingStore($this->store);
+        $store->refuseEntriesHolding($file->relativePath);
+        $failing = new InterleavingRepository($this->repository);
+        $failing->failDeletesWith(new \RuntimeException('database is gone'));
+        $tester = $this->tester(references: new ListReferenceChecker(), stores: new StoreRegistry([$store]), repository: $failing);
+
+        try {
+            $tester->execute(['--apply' => true]);
+            Assert::true(actual: false, message: 'the repository failure should have propagated');
+        } catch (\RuntimeException $e) {
+            Assert::same($e->getMessage(), 'database is gone');
+        }
+
+        Assert::string($this->flatten($tester->getDisplay()))->contains(
+            'Could not restore "old" after its row failed to release; the next run restores it while the row still references it',
+        );
+        Assert::true($this->store->isQuarantined($file->relativePath));
+        Assert::instanceOf($this->repository->find('old'), File::class);
+    }
+
+    /**
+     * Review 1.0 C22, the row side: a row of an application-owned group whose
+     * path does not fit the store's layout is a configuration mistake, and
+     * one such row must not end the run for the others.
+     */
+    public function anApplicationRowThatDoesNotFitTheLayoutDoesNotEndTheRun(): void
+    {
+        $this->stored('flat', 'avatars', 'avatars/abc.jpg');
+        $this->stored('good', 'avatars', 'avatars/aa/good/original.jpg');
+        $this->clock->advance(new DateInterval('PT2H'));
+
+        $tester = $this->tester(references: new ListReferenceChecker());
+        $status = $tester->execute(['--apply' => true, '--format' => 'json']);
+        $json = $this->decode($tester);
+
+        Assert::same($status, Command::SUCCESS);
+        Assert::same($json['releasedRows'], 1);
+        Assert::string($this->logText($json))->contains('Could not release "flat": "avatars/abc.jpg" does not fit the directory layout');
+        Assert::instanceOf($this->repository->find('flat'), File::class);
+        Assert::same($this->store->bytesAt('avatars/abc.jpg'), 'bytes');
+        Assert::null($this->repository->find('good'));
     }
 
     /**

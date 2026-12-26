@@ -707,6 +707,30 @@ final class CheckCommandTest
         Assert::string($this->flatten($tester->getDisplay()))->contains('refuses that combination when it is built');
     }
 
+    /**
+     * `filestorage:gc` refuses to run over a shared quarantine, so the check
+     * has to fail on it, not warn.
+     */
+    public function twoStoresOverOneQuarantineAreAnError(): void
+    {
+        $command = new CheckCommand(
+            stores: new StoreRegistry([
+                new FileSystemStore('private', $this->root . '/private', $this->factory, quarantinePath: $this->root . '/q'),
+                new FileSystemStore('public', $this->root . '/public', $this->factory, quarantinePath: $this->root . '/q'),
+            ]),
+            repository: new MemoryRepository(),
+            policies: new PolicyRegistry(),
+            deliveryPolicies: new DeliveryPolicyRegistry(),
+        );
+        $tester = new CommandTester($command);
+        $tester->execute([]);
+
+        Assert::same($tester->getStatusCode(), Command::FAILURE);
+        Assert::string($this->flatten($tester->getDisplay()))
+            ->contains('Stores "private" and "public" share the quarantine directory')
+            ->contains('Give every store a quarantine of its own.');
+    }
+
     public function aDefaultPrivateStoreBesideAFlatDeduplicatedOneIsSound(): void
     {
         $command = new CheckCommand(

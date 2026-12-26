@@ -344,6 +344,40 @@ final class FileSystemStoreQuarantineTest
         Assert::same($objects[0]->lastModified?->getTimestamp(), 1_000_000_000);
     }
 
+    /**
+     * A move into a quarantine on another filesystem is a copy, not an atomic
+     * rename — `filestorage:check` has to say so.
+     */
+    public function aQuarantineOnAnotherFilesystemIsAProblem(): void
+    {
+        $other = '/dev/shm';
+        $here = @stat(sys_get_temp_dir());
+        $there = is_dir($other) && is_writable($other) ? @stat($other) : false;
+        if ($here === false || $there === false || $here['dev'] === $there['dev']) {
+            // No second filesystem to tell apart: Windows, macOS, or a host
+            // with both on one device.
+            Assert::true($there === false || ($here !== false && $here['dev'] === $there['dev']));
+
+            return;
+        }
+
+        $quarantine = $other . '/filestorage-quarantine-' . bin2hex(random_bytes(6));
+        mkdir($quarantine);
+
+        try {
+            mkdir($this->base . '/apart', 0o777, recursive: true);
+            $store = new FileSystemStore('apart', $this->base . '/apart', $this->factory, quarantinePath: $quarantine);
+
+            Assert::same(
+                $store->quarantineProblem(),
+                "Store \"apart\": the quarantine \"{$quarantine}\" is on a different filesystem than the root, "
+                . 'so moving an object into it is a copy rather than an atomic rename',
+            );
+        } finally {
+            FileHelper::removeDirectory($quarantine);
+        }
+    }
+
     public function withoutAQuarantineNothingCanBeQuarantined(): void
     {
         $store = new FileSystemStore('bare', $this->base . '/bare', $this->factory);

@@ -17,6 +17,7 @@ use Rasuvaeff\Yii3Filestorage\Command\GcCommand;
 use Rasuvaeff\Yii3Filestorage\Command\ImportCommand;
 use Rasuvaeff\Yii3Filestorage\Command\StatCommand;
 use Rasuvaeff\Yii3Filestorage\Command\VerifyCommand;
+use Rasuvaeff\Yii3Filestorage\Exception\RemoveException;
 use Rasuvaeff\Yii3Filestorage\Id\IdGeneratorInterface;
 use Rasuvaeff\Yii3Filestorage\Id\Uuid7IdGenerator;
 use Rasuvaeff\Yii3Filestorage\Mime\ActiveMediaTypes;
@@ -32,6 +33,7 @@ use Rasuvaeff\Yii3Filestorage\Repository\MaintenanceRepositoryInterface;
 use Rasuvaeff\Yii3Filestorage\Repository\RepositoryInterface;
 use Rasuvaeff\Yii3Filestorage\Storage;
 use Rasuvaeff\Yii3Filestorage\StorageInterface;
+use Rasuvaeff\Yii3Filestorage\Store\BlobId;
 use Rasuvaeff\Yii3Filestorage\Store\BlobLedgerInterface;
 use Rasuvaeff\Yii3Filestorage\Store\StoreInterface;
 use Rasuvaeff\Yii3Filestorage\Store\StoreRegistry;
@@ -47,6 +49,7 @@ use Symfony\Component\Console\Tester\CommandTester;
 use Testo\Assert;
 use Testo\Codecov\CoversNothing;
 use Testo\Data\DataProvider;
+use Testo\Expect;
 use Testo\Test;
 use Yiisoft\Di\Container;
 use Yiisoft\Di\ContainerConfig;
@@ -204,6 +207,37 @@ final class ConfigWiringTest
         $file = $storage->add(Upload::fromStream($factory->createStream('x'), 'a.txt', $factory));
 
         Assert::same($storage->urlFor($file), "https://app.example.com/files/{$file->id}");
+    }
+
+    /**
+     * A deduplicating backend binds the ledger and rebinds the interface; the
+     * plain facade stays reachable by its class. It has to learn of the
+     * ledger through the container, or its `remove()` deletes shared bytes.
+     */
+    public function aBoundLedgerReachesThePlainFacade(): void
+    {
+        $container = $this->container([
+            BlobLedgerInterface::class => static fn(RepositoryInterface $repository): BlobLedgerInterface => new MemoryBlobLedger($repository),
+        ]);
+        $factory = new Psr17Factory();
+        $storage = $container->get(Storage::class);
+        $ledger = $container->get(BlobLedgerInterface::class);
+        $file = $storage->add(Upload::fromStream($factory->createStream('shared'), 'a.txt', $factory));
+        $blob = BlobId::create($file->storeName, $file->relativePath);
+        $ledger->commit($ledger->reserve($blob, hash('sha256', 'shared'), 6, new DateTimeImmutable('2026-01-01T01:00:00+00:00')), $file);
+
+        Expect::exception(RemoveException::class)->withMessageContaining('shares its bytes with other files through the blob ledger');
+
+        $storage->remove($file->id);
+    }
+
+    public function withoutALedgerThePlainFacadeRemovesAsBefore(): void
+    {
+        $factory = new Psr17Factory();
+        $storage = $this->container()->get(Storage::class);
+        $file = $storage->add(Upload::fromStream($factory->createStream('x'), 'a.txt', $factory));
+
+        Assert::true($storage->remove($file->id));
     }
 
     /**

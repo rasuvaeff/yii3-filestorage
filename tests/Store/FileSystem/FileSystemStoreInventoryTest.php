@@ -18,6 +18,7 @@ use Rasuvaeff\Yii3Filestorage\Store\StoreRegistry;
 use Rasuvaeff\Yii3Filestorage\Test\MemoryRepository;
 use Rasuvaeff\Yii3Filestorage\Tests\Support\MovableClock;
 use Rasuvaeff\Yii3Filestorage\Upload;
+use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Tester\CommandTester;
 use Testo\Assert;
 use Testo\Codecov\Covers;
@@ -73,6 +74,50 @@ final class FileSystemStoreInventoryTest
         $this->place('.htaccess', 'docs/.git/config', '.well-known/x', 'docs/key/original.jpg', 'docs/key/.part-ish');
 
         Assert::same($this->all($this->store()), ['docs/key/original.jpg']);
+    }
+
+    /**
+     * No path of the store holds a backslash, so such a name is not the
+     * store's. Listing it threw from the middle of the walk.
+     */
+    public function aNameWithABackslashIsNeverListed(): void
+    {
+        if (\DIRECTORY_SEPARATOR === '\\') {
+            return;
+        }
+        $this->place('banners/a\\b.png', 'odd\\dir/key/original.jpg', 'docs/key/original.jpg');
+
+        Assert::same($this->all($this->store()), ['docs/key/original.jpg']);
+    }
+
+    public function theOrphanSweepPassesOverANameWithABackslash(): void
+    {
+        if (\DIRECTORY_SEPARATOR === '\\') {
+            return;
+        }
+        $this->place('banners/a\\b.png', 'blobs/x.jpg');
+        $clock = new MovableClock(new \DateTimeImmutable('+1 day'));
+
+        $tester = new CommandTester(new GcCommand(new StoreRegistry([$this->store(quarantine: true)]), new MemoryRepository(), $clock));
+        $status = $tester->execute(['--apply' => true, '--orphans' => true]);
+
+        Assert::same($status, Command::SUCCESS);
+        Assert::true(is_file($this->base . '/root/banners/a\\b.png'));
+        Assert::false(is_file($this->base . '/root/blobs/x.jpg'));
+    }
+
+    /**
+     * A directory in the quarantine that only looks like a token — its time
+     * is past the largest integer — is not an entry.
+     */
+    public function aQuarantineDirectoryWithAnImpossibleTimeIsNotAnEntry(): void
+    {
+        $store = $this->store(quarantine: true);
+        mkdir($this->base . '/quarantine/9999999999999999999-0123456789abcdef/docs', 0o777, recursive: true);
+        file_put_contents($this->base . '/quarantine/9999999999999999999-0123456789abcdef/docs/x.jpg', 'x');
+
+        Assert::same(iterator_to_array($store->quarantined(), preserve_keys: false), []);
+        Assert::true(is_file($this->base . '/quarantine/9999999999999999999-0123456789abcdef/docs/x.jpg'));
     }
 
     public function ownedPrefixesLimitTheInventory(): void

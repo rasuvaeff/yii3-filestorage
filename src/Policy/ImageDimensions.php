@@ -66,6 +66,20 @@ final class ImageDimensions
     /** Directories (pages) walked in one TIFF. */
     public const int MAX_TIFF_IFDS = 1024;
 
+    /** Images walked in one ICO or CUR file. The format allows 65,535; real files hold a handful. */
+    public const int MAX_ICO_IMAGES = 256;
+
+    /**
+     * Measured by this class like {@see self::PARSEABLE}, kept apart so that
+     * the published list does not change.
+     */
+    private const array ICON_TYPES = ['image/vnd.microsoft.icon', 'image/x-icon'];
+
+    private const string PNG_SIGNATURE = "\x89PNG\r\n\x1a\n";
+
+    /** BITMAPINFOHEADER and its V4 and V5 successors; an icon holds no other bitmap. */
+    private const array BITMAP_HEADER_SIZES = [40, 108, 124];
+
     /** Entries one TIFF directory may declare. */
     private const int MAX_TIFF_ENTRIES = 4096;
 
@@ -84,6 +98,7 @@ final class ImageDimensions
                 'image/jpeg' => self::jpeg($stream),
                 'image/gif' => self::gif($stream),
                 'image/tiff' => self::tiff($stream),
+                'image/vnd.microsoft.icon', 'image/x-icon' => self::ico($stream),
                 default => self::fromHeader(StreamReader::readUpTo($stream, $headerBytes)),
             };
         } catch (RuntimeException) {
@@ -96,7 +111,7 @@ final class ImageDimensions
 
     public static function isParseable(string $mediaType): bool
     {
-        return \in_array($mediaType, self::PARSEABLE, strict: true);
+        return \in_array($mediaType, self::PARSEABLE, strict: true) || \in_array($mediaType, self::ICON_TYPES, strict: true);
     }
 
     /**
@@ -320,6 +335,91 @@ final class ImageDimensions
     }
 
     /**
+     * The largest image an ICO or CUR file holds, by what each image says of
+     * itself: the directory entry is one byte a side and is only a hint, and
+     * a decoder opens the PNG or the bitmap behind it.
+     *
+     * @return array{int, int}|null Null unless every image could be read.
+     */
+    private static function ico(StreamInterface $stream): ?array
+    {
+        $header = StreamReader::readUpTo($stream, 6);
+        if (\strlen($header) !== 6) {
+            return null;
+        }
+
+        /** @var array{reserved: int, type: int, count: int} $fields */
+        $fields = unpack('vreserved/vtype/vcount', $header);
+        if ($fields['reserved'] !== 0 || ($fields['type'] !== 1 && $fields['type'] !== 2)) {
+            return null;
+        }
+        if ($fields['count'] === 0 || $fields['count'] > self::MAX_ICO_IMAGES) {
+            return null;
+        }
+
+        $directory = StreamReader::readUpTo($stream, $fields['count'] * 16);
+        if (\strlen($directory) !== $fields['count'] * 16) {
+            return null;
+        }
+
+        $largest = null;
+        for ($image = 0; $image < $fields['count']; ++$image) {
+            /** @var array{offset: int} $entry */
+            $entry = unpack('Voffset', $directory, $image * 16 + 12);
+            if ($entry['offset'] < 6 + $fields['count'] * 16) {
+                return null;
+            }
+
+            $stream->seek($entry['offset']);
+            $size = self::iconImage(StreamReader::readUpTo($stream, 24));
+            if ($size === null) {
+                return null;
+            }
+            if ($largest === null || $size[0] * $size[1] > $largest[0] * $largest[1]) {
+                $largest = $size;
+            }
+        }
+
+        return $largest;
+    }
+
+    /**
+     * @param string $head The first 24 bytes of an image inside an icon.
+     *
+     * @return array{int, int}|null
+     */
+    private static function iconImage(string $head): ?array
+    {
+        if (\strlen($head) !== 24) {
+            return null;
+        }
+
+        if (str_starts_with($head, self::PNG_SIGNATURE)) {
+            if (substr($head, 12, 4) !== 'IHDR') {
+                return null;
+            }
+
+            /** @var array{width: int, height: int} $png */
+            $png = unpack('Nwidth/Nheight', $head, 16);
+
+            return $png['width'] > 0 && $png['height'] > 0 ? [$png['width'], $png['height']] : null;
+        }
+
+        /** @var array{size: int, width: int, height: int} $bitmap */
+        $bitmap = unpack('Vsize/lwidth/lheight', $head);
+        if (!\in_array($bitmap['size'], self::BITMAP_HEADER_SIZES, strict: true) || $bitmap['width'] <= 0) {
+            return null;
+        }
+
+        // The height of a bitmap inside an icon counts the image and its
+        // mask; a negative one is a top-down bitmap.
+        $height = abs($bitmap['height']);
+        $height = $height > 1 ? intdiv($height, 2) : $height;
+
+        return $height > 0 ? [$bitmap['width'], $height] : null;
+    }
+
+    /**
      * @return array{int, int}|null
      */
     private static function tiff(StreamInterface $stream): ?array
@@ -380,7 +480,9 @@ final class ImageDimensions
                     return null;
                 }
 
-                $size[$field['tag']] = $value['v'];
+                // A tag written twice: libtiff keeps the first, other readers
+                // the last. The largest is the one no decoder exceeds.
+                $size[$field['tag']] = max($size[$field['tag']], $value['v']);
             }
 
             // A directory without both tags (a thumbnail table, private

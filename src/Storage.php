@@ -20,6 +20,9 @@ use Rasuvaeff\Yii3Filestorage\Path\PathGeneratorInterface;
 use Rasuvaeff\Yii3Filestorage\Policy\DeliveryPolicyRegistry;
 use Rasuvaeff\Yii3Filestorage\Policy\PolicyRegistry;
 use Rasuvaeff\Yii3Filestorage\Repository\RepositoryInterface;
+use Rasuvaeff\Yii3Filestorage\Store\BlobId;
+use Rasuvaeff\Yii3Filestorage\Store\BlobLedgerInterface;
+use Rasuvaeff\Yii3Filestorage\Store\BlobRecord;
 use Rasuvaeff\Yii3Filestorage\Store\StoreInterface;
 use Rasuvaeff\Yii3Filestorage\Store\StoreRegistry;
 use Rasuvaeff\Yii3Filestorage\Store\StoreUrlProviderInterface;
@@ -59,6 +62,10 @@ final readonly class Storage implements StorageInterface
      *        as corruption. Hand over sources that are complete.
      * @param ProxyUrlGeneratorInterface|null $proxyUrls Supplied by
      *        `rasuvaeff/yii3-filestorage-web`; null when no proxy route exists.
+     * @param BlobLedgerInterface|null $ledger Bound where deduplication is installed. With it,
+     *        {@see remove()} refuses a file whose bytes the ledger shares between rows: this
+     *        facade deletes the object outright, and only the deduplicating storage knows
+     *        how to give up one reference.
      */
     public function __construct(
         private StoreRegistry $stores,
@@ -74,6 +81,7 @@ final readonly class Storage implements StorageInterface
         private int $maxInlineBytes = 8_388_608,
         private int $integrityHashMaxBytes = 0,
         private ?ProxyUrlGeneratorInterface $proxyUrls = null,
+        private ?BlobLedgerInterface $ledger = null,
     ) {
         if ($defaultGroup === '' || preg_match(self::NAME_PATTERN, $defaultGroup) !== 1) {
             throw new InvalidArgumentException("Invalid default group \"{$defaultGroup}\"");
@@ -113,6 +121,7 @@ final readonly class Storage implements StorageInterface
             maxInlineBytes: $this->maxInlineBytes,
             integrityHashMaxBytes: $this->integrityHashMaxBytes,
             proxyUrls: $proxyUrls,
+            ledger: $this->ledger,
         );
     }
 
@@ -223,6 +232,17 @@ final readonly class Storage implements StorageInterface
         $file = $this->repository->find($id);
         if (!$file instanceof \Rasuvaeff\Yii3Filestorage\File) {
             return false;
+        }
+
+        // Before anything is deleted: a path the ledger knows is a blob other
+        // rows may point at, and deleting it here would leave them with
+        // nothing behind them.
+        if ($this->ledger?->find(BlobId::create($file->storeName, $file->relativePath)) instanceof BlobRecord) {
+            throw new RemoveException(
+                "File \"{$id}\" shares its bytes with other files through the blob ledger. Remove it through the "
+                . 'deduplicating storage bound to ' . StorageInterface::class . ', which releases one reference; this '
+                . 'facade would delete the bytes of every file that shares them',
+            );
         }
 
         // Metadata goes first: the recoverable failure is an unreferenced

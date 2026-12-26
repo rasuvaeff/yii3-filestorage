@@ -1183,6 +1183,12 @@ final readonly class FileSystemStore implements
             if ($entry === '' || $entry[0] === '.' || str_ends_with($entry, self::PARTIAL_SUFFIX)) {
                 continue;
             }
+            if (str_contains($entry, '\\')) {
+                // No path of this store holds a backslash ({@see StoredObjectId}),
+                // so a name with one is somebody else's — and listing it used
+                // to end `gc --orphans` on every run.
+                continue;
+            }
 
             $relative = $prefix === '' ? $entry : $prefix . '/' . $entry;
             if ($after !== null && $this->wholeSubtreeIsBefore($relative, $after)) {

@@ -6,8 +6,10 @@ namespace Rasuvaeff\Yii3Filestorage\Tests\Mime;
 
 use InvalidArgumentException;
 use Nyholm\Psr7\Factory\Psr17Factory;
+use Rasuvaeff\Yii3Filestorage\Exception\StoreException;
 use Rasuvaeff\Yii3Filestorage\Mime\FinfoMimeTypeDetector;
 use Rasuvaeff\Yii3Filestorage\Tests\Support\ShortReadingStream;
+use Rasuvaeff\Yii3Filestorage\Tests\Support\StallingStream;
 use Rasuvaeff\Yii3Filestorage\Upload;
 use Testo\Assert;
 use Testo\Codecov\Covers;
@@ -120,6 +122,60 @@ final class FinfoMimeTypeDetectorTest
         );
 
         Assert::same((new FinfoMimeTypeDetector())->detect($upload), 'application/octet-stream');
+    }
+
+    /**
+     * PSR-7 lets `read()` return '' before the end — a stalled body. The
+     * sniff took the fragment it had for the whole window: here text, where
+     * the window holds a NUL byte and is binary, and the type went into the
+     * row. A window that could not be read is an upload that could not be
+     * read.
+     */
+    public function aStallInsideTheWindowIsNotSniffedAsAFragment(): void
+    {
+        $body = str_repeat('a', 600) . "\x00" . str_repeat('b', 100);
+        $stream = StallingStream::after($body, 100);
+        $upload = Upload::fromStream($stream, 'thing.bin', $this->factory);
+
+        try {
+            (new FinfoMimeTypeDetector())->detect($upload);
+            Assert::true(actual: false, message: 'detect() should have refused');
+        } catch (StoreException $e) {
+            Assert::same($e->getMessage(), 'Could not sniff upload: the stream returned no bytes before EOF');
+        }
+
+        Assert::same($stream->tell(), 0, 'rewound for whoever reads next');
+    }
+
+    public function aStallBeforeTheFirstByteIsRefusedToo(): void
+    {
+        $upload = Upload::fromStream(StallingStream::midStream('hello'), 'thing.txt', $this->factory);
+
+        Expect::exception(StoreException::class)
+            ->withMessageContaining('Could not sniff upload: the stream returned no bytes before EOF');
+
+        (new FinfoMimeTypeDetector())->detect($upload);
+    }
+
+    /**
+     * A body shorter than the window ends; it does not stall.
+     */
+    public function aBodyShorterThanTheWindowIsSniffedWhole(): void
+    {
+        $upload = Upload::fromStream(StallingStream::after('plain text', 10), 'thing.txt', $this->factory);
+
+        Assert::same((new FinfoMimeTypeDetector())->detect($upload), 'text/plain');
+    }
+
+    /**
+     * A stall past the window is not this class's to report.
+     */
+    public function aStallPastTheWindowDoesNotMatter(): void
+    {
+        $body = str_repeat('a', 600);
+        $upload = Upload::fromStream(StallingStream::after($body, 512), 'thing.txt', $this->factory);
+
+        Assert::same((new FinfoMimeTypeDetector(sniffBytes: 512))->detect($upload), 'text/plain');
     }
 
     public function tooSmallASniffWindowIsRejected(): void

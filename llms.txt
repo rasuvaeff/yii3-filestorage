@@ -62,7 +62,7 @@ Core does NOT bind `StoreInterface` or `RepositoryInterface`. Install a backend
 ```php
 public function add(Upload $upload, ?string $groupName = null, ?string $storeName = null, ?string $description = null, array $metadata = []): File;
 public function find(string $id): ?File;
-public function remove(string $id): bool;
+public function remove(string $id): bool;   // plain Storage with a bound BlobLedgerInterface: RemoveException for a path the ledger knows (shared bytes)
 public function exists(File $file): bool;
 public function url(File $file): ?string;                                        // raw permanent
 public function temporaryUrl(File $file, DateTimeImmutable $expiresAt): ?string; // presigned, DeliveryOptions applied
@@ -335,7 +335,7 @@ the extension comes from the detected media type.
 
 ```php
 interface MimeTypeDetectorInterface { public function detect(Upload $upload): ?string; }
-new FinfoMimeTypeDetector(int $sniffBytes = 4096);   // minimum 512
+new FinfoMimeTypeDetector(int $sniffBytes = 4096);   // minimum 512; an empty read before EOF inside the window → StoreException
 new ExtensionMap(array $overrides = [], ?MimeTypesInterface $mimeTypes = null);
 $map->extensionFor(?string $mediaType): string;      // 'bin' when unknown, scriptable (any +xml too), or executable (ExtensionMap::INERT_EXTENSIONS); overrides win, keys any case
 
@@ -366,7 +366,9 @@ bind one explicitly, nothing auto-detects.
 new UploadPolicy(array $allowedMimeTypes = [], int $maxBytes = 0, int $maxPixels = 40_000_000, bool $requireImageDimensions = false, ?ReferenceAuthority $referencesOwnedBy = null);
 $policy->assertAcceptable(Upload $upload, ?string $detectedMimeType): void;  // throws PolicyViolationException
 // maxPixels: JPEG walked marker by marker to SOS (gaps skipped as libjpeg does, a 2nd SOF refused), GIF block by block
-// (a frame outside the screen is undetermined), TIFF IFD by IFD; JPEG/PNG/GIF/WebP/TIFF with
+// (a frame outside the screen is undetermined), TIFF IFD by IFD (a tag written twice counts by its largest value),
+// ICO/CUR by the PNG or bitmap header behind every directory entry (largest wins, never the directory's own bytes);
+// JPEG/PNG/GIF/WebP/TIFF/ICO with
 // undeterminable dimensions are refused while maxPixels > 0; other formats are measured from a
 // 256 KiB prefix and pass unmeasured unless requireImageDimensions
 
@@ -481,7 +483,12 @@ Rules:
    (`findMany(list<BlobId>): array<key, BlobRecord>`) is asked once per page. One
    failing entry is skipped and counted (`quarantine.failed`); a failed restore
    is a warning, not the end of the run; a failed quarantine rolls back what it
-   moved. Committed blob deletions are purged at once. Intervals come from params
+   moved. Committed blob deletions are purged at once — unless a
+   `ReferenceCheckerInterface` is bound: then the entry stays for `--retention`
+   and is restored as soon as it is referenced again. `gc` refuses to run (dry
+   run too) and `check` fails when two stores share a quarantine: one
+   `quarantinePath` for two local stores, or the same entry listed by two
+   stores. Intervals come from params
    `gc.leaseTtl`/`gracePeriod`/`retention` and must be positive. Under `-db` 0.4,
    a bound scope provider returning null makes the maintenance commands throw
    `MissingScopeException` — unbind it or opt in with `-db`'s `globalMaintenanceAccess` param (it applies to the maintenance repository and ledger bindings only).

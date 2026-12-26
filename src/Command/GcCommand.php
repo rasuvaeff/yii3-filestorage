@@ -27,6 +27,7 @@ use Rasuvaeff\Yii3Filestorage\Store\Layout\ObjectLayoutInterface;
 use Rasuvaeff\Yii3Filestorage\Store\Layout\ObjectSet;
 use Rasuvaeff\Yii3Filestorage\Store\MaintenanceStoreInterface;
 use Rasuvaeff\Yii3Filestorage\Store\QuarantinedObject;
+use Rasuvaeff\Yii3Filestorage\Store\SharedQuarantine;
 use Rasuvaeff\Yii3Filestorage\Store\StoredObject;
 use Rasuvaeff\Yii3Filestorage\Store\StoredObjectId;
 use Rasuvaeff\Yii3Filestorage\Store\StoreInterface;
@@ -181,6 +182,11 @@ final class GcCommand extends Command
 
         if ($orphansRequested && $this->scopes instanceof FileScopeProviderInterface) {
             return $this->fail($input, $output, $io, $apply, $log, $this->scopedSweepRefusal());
+        }
+
+        $shared = SharedQuarantine::problem($this->stores);
+        if ($shared !== null) {
+            return $this->fail($input, $output, $io, $apply, $log, 'Refusing to run: ' . $shared);
         }
 
         if (!$apply) {
@@ -795,6 +801,16 @@ final class GcCommand extends Command
             }
 
             $collected++;
+
+            // Where the application owns references, a row released by a
+            // checker that was wrong is the mistake the retention exists for,
+            // and a blob is where such a row's bytes end up. The entry stays:
+            // the quarantine sweep restores it as soon as it is referenced
+            // again and purges it once the retention has passed.
+            if ($this->references instanceof ReferenceCheckerInterface) {
+                continue;
+            }
+
             if ($entry instanceof QuarantinedObject) {
                 try {
                     $store->purge($entry);
