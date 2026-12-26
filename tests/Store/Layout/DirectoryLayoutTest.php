@@ -75,6 +75,40 @@ final class DirectoryLayoutTest
         (new DirectoryLayout())->deletion(new StoredObjectId($path));
     }
 
+    /**
+     * `original` is the name of the file itself. A derivative called so, with
+     * the file's extension, got the file's own path — and a store wrote the
+     * rendition over the original.
+     */
+    #[DataProvider('ownNameProvider')]
+    public function aDerivativeNamedLikeTheFileItselfIsRefused(string $path, string $name, string $extension): void
+    {
+        Expect::exception(InvalidArgumentException::class)->withMessageContaining(
+            "would replace \"{$path}\" itself: the name of a file is not a name for one of its derivatives",
+        );
+
+        (new DirectoryLayout())->derivativePath($this->file($path), new DerivativeDescriptor($name, $extension, 'image/jpeg'));
+    }
+
+    public static function ownNameProvider(): iterable
+    {
+        yield 'the same name and extension' => ['docs/ab/key/original.jpg', 'original', 'jpg'];
+    }
+
+    /**
+     * Only the exact path is taken: `original` in another format is a
+     * derivative like any other.
+     */
+    public function aDerivativeNamedOriginalInAnotherFormatIsASibling(): void
+    {
+        $layout = new DirectoryLayout();
+
+        Assert::same(
+            $layout->derivativePath($this->file('docs/ab/key/original.jpg'), new DerivativeDescriptor('original', 'webp', 'image/webp')),
+            'docs/ab/key/original.webp',
+        );
+    }
+
     #[DataProvider('foreignShapeProvider')]
     public function aPathThatDoesNotOwnItsDirectoryGetsNoDerivativePath(string $path): void
     {

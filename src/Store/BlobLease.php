@@ -19,13 +19,13 @@ use DateTimeImmutable;
  * idempotent physical delete — including the case where the bytes are already
  * gone but the ledger row survived the crash.
  *
- * The lease guards the ledger row, not the physical delete. A collector that
- * was merely *paused* past the expiry does not know it has been superseded:
- * if a writer re-published the same key in the meantime, its delete removes
- * live bytes, and only the ledger row survives because `completeDeletion()`
- * refuses the stale token. `filestorage:gc` therefore skips the delete when
- * less than half of the lease is left, which narrows the window without
- * closing it.
+ * The lease guards the ledger row, not the bytes. A collector that was merely
+ * *paused* past the expiry does not know it has been superseded, and a writer
+ * may have re-published the same key in the meantime. That is why
+ * `filestorage:gc` never deletes under a lease: it moves the bytes into the
+ * store's quarantine, asks `completeDeletion()`, and purges only when the
+ * ledger agrees — a stale token is refused and the bytes go back. Skipping a
+ * lease with less than half of its time left only saves that round trip.
  *
  * @api
  */

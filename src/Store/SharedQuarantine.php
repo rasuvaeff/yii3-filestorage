@@ -6,6 +6,7 @@ namespace Rasuvaeff\Yii3Filestorage\Store;
 
 use Rasuvaeff\Yii3Filestorage\Exception\StoreException;
 use Rasuvaeff\Yii3Filestorage\Store\FileSystem\FileSystemStore;
+use Rasuvaeff\Yii3Filestorage\Store\FileSystem\PublicFileSystemStore;
 
 /**
  * Finds two stores that keep their quarantine in one place.
@@ -39,7 +40,9 @@ final class SharedQuarantine
                 continue;
             }
 
-            $path = $store instanceof FileSystemStore ? $store->quarantinePath() : null;
+            $path = $store instanceof FileSystemStore || $store instanceof PublicFileSystemStore
+                ? $store->quarantinePath()
+                : null;
             if ($path !== null) {
                 if (isset($paths[$path])) {
                     return self::describe($paths[$path], $name, "the quarantine directory \"{$path}\"");

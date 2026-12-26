@@ -199,7 +199,7 @@ Built by core from the one `StoreInterface` a backend binds.
 `StoredObject(StoredObjectId $id, ?DateTimeImmutable $lastModified = null, ?int $size = null)` —
 one inventory entry (path: `$id->relativePath`). Null time = never an orphan.
 `QuarantinedObject(string $token, list<StoredObjectId> $objects)` — token
-`<10-digit unix time>-<16 hex>` (a per-process sequence, then random: one
+`<unix time, zero-padded to 10 digits>-<16 hex>` (a per-process sequence, then random: one
 process's tokens sort in issue order), `$quarantinedAt` from it; `newToken(DateTimeImmutable)`.
 `Layout\ObjectSet::tree(StoredObjectId)` /
 `::fileWithDerivatives(?string $dir, string $base, ?string $extension)` — what one deletion

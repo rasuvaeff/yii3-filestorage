@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Rasuvaeff\Yii3Filestorage\Store;
 
 use Psr\Http\Message\StreamInterface;
+use Rasuvaeff\Yii3Filestorage\Exception\StoreException;
 use Rasuvaeff\Yii3Filestorage\File;
 
 /**
@@ -26,6 +27,8 @@ interface RangeReadableStoreInterface extends StoreInterface
      *
      * @return StreamInterface|null Null when the object is missing or the range
      *         starts past its end.
+     *
+     * @throws StoreException When the object could not be opened.
      */
     public function streamRange(File $file, int $offset, int $length): ?StreamInterface;
 }

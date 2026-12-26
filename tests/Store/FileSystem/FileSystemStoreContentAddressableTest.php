@@ -75,6 +75,19 @@ final class FileSystemStoreContentAddressableTest
         Assert::instanceOf(new PublicFileSystemStore($this->store, 'https://x.test/u'), ContentAddressableStoreInterface::class);
     }
 
+    /**
+     * `.part` is the staging suffix: a key under it would never be listed and
+     * would be swept as an abandoned write.
+     */
+    public function aKeyEndingInTheStagingSuffixIsRefused(): void
+    {
+        Expect::exception(StoreException::class)->withMessageContaining(
+            'Path "blobs/ab/cd/abcd.part" ends in ".part", the suffix store',
+        );
+
+        $this->store->putIfAbsent($this->upload('hello'), new StoredObjectId('blobs/ab/cd/abcd.part'));
+    }
+
     public function theFirstPutPublishesAtTheKey(): void
     {
         $key = $this->key('hello');

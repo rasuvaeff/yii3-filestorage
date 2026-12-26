@@ -53,9 +53,9 @@ interface StorageInterface
      *         the policy for a known size and by the store when an
      *         unknown-length body crosses the limit mid-copy;
      *         {@see UnsupportedMediaTypeException} is the type branch.
-     * @throws SizeLimitExceededException Catch this for every "too large",
-     *         including a store written before 0.10 that still throws
-     *         {@see UploadTooLargeException}.
+     * @throws SizeLimitExceededException Catch this for every "too large":
+     *         the group's cap above, and {@see UploadTooLargeException} from
+     *         the ingress (the spool cap, a data URL over its limit).
      * @throws AddException When anything fails after the write; the object is
      *         removed where it can be identified.
      * @throws StoreException When the store could not write.

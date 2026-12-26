@@ -279,6 +279,17 @@ final readonly class PublicFileSystemStore implements
      * wider than the store root and no `webRoot` was given, nothing here can
      * tell — `filestorage:check` says so.
      */
+    /**
+     * The resolved quarantine directory of the wrapped store, or null when
+     * none is configured — what tells two stores over one quarantine apart.
+     *
+     * @return non-empty-string|null
+     */
+    public function quarantinePath(): ?string
+    {
+        return $this->store->quarantinePath();
+    }
+
     #[Override]
     public function quarantineProblem(): ?string
     {

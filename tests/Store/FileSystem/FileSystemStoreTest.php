@@ -283,6 +283,70 @@ final class FileSystemStoreTest
         Assert::same($this->store->derivativeStream($file, $thumb)?->getContents(), 'rendition');
     }
 
+    /**
+     * The layout refuses a derivative that would be the file itself, and the
+     * store reports it as its own exception: the original stays untouched.
+     */
+    public function aDerivativeNamedLikeTheOriginalDoesNotReplaceIt(): void
+    {
+        $result = $this->store->write($this->upload('the original'), 'docs', new RandomPathGenerator(), 'image/jpeg');
+        $file = $this->file($result->relativePath);
+        Assert::string($file->relativePath)->contains('/original.jpg');
+
+        try {
+            $this->store->writeDerivative(
+                $file,
+                new DerivativeDescriptor('original', 'jpg', 'image/jpeg'),
+                $this->factory->createStream('a rendition'),
+            );
+            Assert::true(actual: false, message: 'the derivative should have been refused');
+        } catch (StoreException $e) {
+            Assert::string($e->getMessage())->contains('the name of a file is not a name for one of its derivatives');
+        }
+
+        Assert::same($this->store->stream($file)?->getContents(), 'the original');
+        Assert::same($this->filesUnder($this->root, '.part'), []);
+    }
+
+    /**
+     * `.part` is the store's staging suffix: the inventory never lists such a
+     * name and the sweep of abandoned staging files removes it by age. An
+     * object published under it would be deleted as a leftover.
+     */
+    public function aGeneratedPathEndingInTheStagingSuffixIsRefused(): void
+    {
+        try {
+            $this->store->write($this->upload('x'), 'docs', $this->fixedPathGenerator('docs/ab/key/original.part'));
+            Assert::true(actual: false, message: 'the write should have been refused');
+        } catch (StoreException $e) {
+            Assert::same(
+                $e->getMessage(),
+                'Path "docs/ab/key/original.part" ends in ".part", the suffix store "upload" keeps for its staging '
+                . 'files: an object under it would be swept as an abandoned write',
+            );
+        }
+
+        Assert::same($this->filesUnder($this->root), []);
+    }
+
+    public function aDerivativeEndingInTheStagingSuffixIsRefused(): void
+    {
+        $file = $this->write('original');
+
+        try {
+            $this->store->writeDerivative(
+                $file,
+                new DerivativeDescriptor('thumb', 'part', 'image/webp'),
+                $this->factory->createStream('a rendition'),
+            );
+            Assert::true(actual: false, message: 'the derivative should have been refused');
+        } catch (StoreException $e) {
+            Assert::string($e->getMessage())->contains('/thumb.part" ends in ".part"');
+        }
+
+        Assert::same(\count($this->filesUnder($this->root)), 1);
+    }
+
     public function aDerivativeAlsoRespectsAByteCap(): void
     {
         $file = $this->write('original');

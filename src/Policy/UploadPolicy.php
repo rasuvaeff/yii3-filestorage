@@ -29,9 +29,10 @@ use Rasuvaeff\Yii3Filestorage\Upload;
 final readonly class UploadPolicy
 {
     /**
-     * Bounded prefix handed to the dimension reader for every format but JPEG,
-     * which is walked segment by segment instead and has no such window. PNG,
-     * GIF and WebP carry their dimensions in the first few dozen bytes.
+     * Bounded prefix handed to the dimension reader for the formats that are
+     * measured from their header (PNG, WebP and the ones this package does not
+     * walk). JPEG, GIF, TIFF and ICO are walked instead and have no such
+     * window.
      */
     public const int MAX_IMAGE_HEADER_BYTES = 262_144;
 
@@ -49,7 +50,7 @@ final readonly class UploadPolicy
      *        1 KiB file can declare 60000×60000 and flatten any decoder that
      *        opens it later. Read from the header; pixels are never decoded.
      *        A JPEG is walked marker by marker to its frame header, however
-     *        much metadata precedes it. A JPEG, PNG, GIF or WebP whose
+     *        much metadata precedes it. A JPEG, PNG, GIF, WebP, TIFF or ICO whose
      *        dimensions cannot be established is refused while this is
      *        non-zero. 0 disables the check.
      * @param bool $requireImageDimensions Also reject an image in *any* raster

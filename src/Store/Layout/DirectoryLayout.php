@@ -38,7 +38,17 @@ final readonly class DirectoryLayout implements ObjectLayoutInterface
     {
         $this->requireKeyDirectory($file->relativePath);
 
-        return $file->directory() . '/' . $derivative->fileName();
+        $path = $file->directory() . '/' . $derivative->fileName();
+        if ($path === $file->relativePath) {
+            // `original` is the file's own name here. A derivative called so,
+            // with the file's extension, would be written over the file.
+            throw new InvalidArgumentException(
+                "Derivative \"{$derivative->fileName()}\" would replace \"{$file->relativePath}\" itself: "
+                . 'the name of a file is not a name for one of its derivatives',
+            );
+        }
+
+        return $path;
     }
 
     #[Override]

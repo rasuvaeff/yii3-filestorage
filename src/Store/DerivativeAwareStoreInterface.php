@@ -12,11 +12,9 @@ use Rasuvaeff\Yii3Filestorage\File;
 /**
  * A store that can hold renditions beside an original.
  *
- * Defined now although nothing generates derivatives yet, because a derivative
- * has no `File` row and therefore no existing store method can address it.
- * Introducing this interface later would break every third-party store — a
- * major release for the whole package family — so it is part of the contract
- * from the start.
+ * A derivative has no `File` row, so no method of the base store can address
+ * it: a store that keeps renditions says so through this interface, and
+ * `rasuvaeff/yii3-filestorage-images` writes them through it.
  *
  * @api
  */
@@ -34,12 +32,10 @@ interface DerivativeAwareStoreInterface extends StoreInterface
     public function derivativeStream(File $file, DerivativeDescriptor $derivative): ?StreamInterface;
 
     /**
-     * Publishes atomically and enforces `$maxBytes` before anything is
-     * published, exactly like {@see StoreInterface::write()}: a reader never
-     * sees a half-written derivative, and one over the cap never appears in
-     * the store. Where the bytes are counted is the store's own business — a
-     * local store counts while it copies into its staging file, a remote one
-     * while it spools, before the upload.
+     * The same rule as {@see StoreInterface::write()}: nothing over
+     * `$maxBytes` is ever left published, where the bytes are counted is the
+     * store's own business, and a reader does not observe a half-written
+     * derivative where the backend can publish atomically.
      *
      * @param int $maxBytes Zero means no cap.
      *
