@@ -29,7 +29,9 @@ Core does NOT bind `StoreInterface` or `RepositoryInterface`. Install a backend
    The extension comes from the detected media type via `symfony/mime`; unknown
    becomes `original.bin`. `Store\Layout\FlatSiblingLayout` (`<dir>/<base>.<ext>`,
    derivatives `<base>-<name>.<ext>`) is an opt-in chosen once per store, before
-   it holds data; never switch a store's layout.
+   it holds data; never switch a store's layout. An application's own
+   `<base>.<ext>-s.webp` is not a derivative: it outlives the original until
+   `gc --orphans` runs with no row left for that base.
 4. **Token format is frozen:** `v1.<key-id>.<expires>.<b64url payload>.<b64url hmac>`.
    Payload is canonical JSON `{fileId, variant, scopeId}`, all covered by the HMAC.
 5. **`urlFor()` is the method application code calls.** `url()` and
@@ -388,7 +390,8 @@ DeliveryOptions::fromFile(File $file, DeliveryPolicy $policy, ?ActiveMediaTypes 
 DeliveryOptions::forVariant(File $file, DeliveryPolicy $policy, DerivativeDescriptor $d, ?ActiveMediaTypes $active = null): self;
 ```
 
-Key `'*'` is the fallback group in both registries. `fromArray()` reads
+Key `'*'` is the fallback group in both registries. With a publicly readable
+store it needs an explicit `allowedMimeTypes` too, or `filestorage:check` fails. `fromArray()` reads
 `'referencesOwnedBy' => 'rows'|'application'` (default `rows`).
 
 References the application owns (`Reference\ReferenceAuthority::Application`):

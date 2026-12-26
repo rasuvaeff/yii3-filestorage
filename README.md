@@ -331,6 +331,19 @@ return [
 ];
 ```
 
+**With a public store, every group needs a type list, `*` included.** A
+`PublicFileSystemStore` (or a bucket declared public) serves whatever it holds
+by path, and `*` is the policy of every group without its own entry. The `*`
+above accepts any type, so `filestorage:check` fails on it as soon as such a
+store is registered, even when every named group has a list:
+
+```php
+'policies' => [
+    'avatars' => ['allowedMimeTypes' => ['image/jpeg', 'image/png', 'image/webp']],
+    '*' => ['allowedMimeTypes' => ['image/jpeg', 'image/png', 'image/webp']],
+],
+```
+
 An upload that fails its policy throws `PolicyViolationException` **before the
 store is touched**, so nothing is written. Catch it for every rejection, or the
 specific branches an HTTP layer maps to different statuses:
@@ -577,7 +590,11 @@ file whose name does not fit is refused rather than guessed at. The same bytes
 stored under another extension (`<sha>.jpg` and `<sha>.bin`) are two files:
 deleting one leaves the other. Their derivatives are named by the base alone,
 so the two share them, and deleting either removes them; they are generated
-again on demand. The layout is
+again on demand. Only `<sha>-*` counts as a derivative: a thumbnail an
+application names itself after the full file name (`<sha>.jpg-s.webp`) is not
+removed with the original. The orphan sweep leaves it alone while a row still
+names a file with that base, and collects it afterwards, so such an
+application has to run `gc --orphans`. The layout is
 chosen per store through its constructor (`layout:`), and `StoreInterface::layout()`
 tells `gc` and derivative writers which one is in force. `DirectoryLayout`
 refuses a flat key outright (see *Deduplication contracts*).

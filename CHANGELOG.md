@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+- Documentation: with a public store every group needs a type list, `*`
+  included; a thumbnail named `<sha>.jpg-s.webp` is not a derivative under
+  `FlatSiblingLayout` and is collected by `gc --orphans` only.
+
 ## 0.11.0 — 2026-12-26
 
 The last release with breaking changes before 1.0. **Read `UPGRADE.md`:** it has every manual step.
