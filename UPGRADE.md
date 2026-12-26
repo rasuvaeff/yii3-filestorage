@@ -1,5 +1,10 @@
 # Upgrading
 
+## 0.11 → 1.0
+
+Nothing to change in code or data. Raise core and every `rasuvaeff/yii3-filestorage-*` package to `^1.0` in one
+`composer update`: a 0.x satellite does not accept core 1.0.
+
 ## 0.10 → 0.11
 
 The last release with breaking changes before 1.0. Core and every
