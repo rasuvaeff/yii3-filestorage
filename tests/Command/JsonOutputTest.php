@@ -5,9 +5,11 @@ declare(strict_types=1);
 namespace Rasuvaeff\Yii3Filestorage\Tests\Command;
 
 use Nyholm\Psr7\Factory\Psr17Factory;
+use Psr\Http\Message\StreamInterface;
 use Rasuvaeff\Understudy\Arg;
 use Rasuvaeff\Understudy\Invocation;
 use Rasuvaeff\Understudy\Understudy;
+use Rasuvaeff\Yii3Filestorage\Command\BackfillHashCommand;
 use Rasuvaeff\Yii3Filestorage\Command\CheckCommand;
 use Rasuvaeff\Yii3Filestorage\Command\GcCommand;
 use Rasuvaeff\Yii3Filestorage\Command\Json;
@@ -248,6 +250,7 @@ final class JsonOutputTest
         Assert::same($decoded['deep'], expected: false);
         Assert::same($decoded['limit'], 10_000);
         Assert::same($decoded['checked'], 1);
+        Assert::true($decoded['ok']);
         Assert::null($decoded['nextCursor'], 'the last row was checked');
         Assert::same($decoded['missing'], 0);
         Assert::same($decoded['corrupt'], 0);
@@ -358,6 +361,30 @@ final class JsonOutputTest
 
         Assert::same($verify([])['nextCursor'], ['store' => null, 'after' => 'a']);
         Assert::null($verify(['--after' => 'a'])['nextCursor']);
+    }
+
+    /**
+     * The same for the hashes: the row is left without one, the next row gets
+     * its own, and the exit code says that work was left undone.
+     */
+    public function backfillPassesOverARowItsStoreCannotRead(): void
+    {
+        $this->storeFile('a', 'docs');
+        $this->storeFile('b', 'docs');
+        $store = Understudy::delegate(StoreInterface::class, $this->store);
+        when(static fn(): ?StreamInterface => $store->stream(Arg::any()))->answers(
+            fn(Invocation $call): ?StreamInterface => $call->arg('file')->id === 'a'
+                ? throw new StoreException('the bucket is unreachable')
+                : $this->store->stream($call->arg('file')),
+        );
+        $tester = new CommandTester(new BackfillHashCommand(new StoreRegistry([$store]), $this->repository));
+
+        $status = $tester->execute(['--apply' => true]);
+
+        Assert::same($status, Command::FAILURE);
+        Assert::string($tester->getDisplay())->contains('unreadable: a');
+        Assert::null($this->repository->find('a')?->contentHash);
+        Assert::true($this->repository->find('b')?->contentHash !== null);
     }
 
     /**
