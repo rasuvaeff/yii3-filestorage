@@ -394,6 +394,75 @@ final class GcSafetyTest
         Assert::string($retention->getDisplay())->contains('Invalid --retention: expected an ISO 8601 duration such as P7D');
     }
 
+    // ---- a quarantine two stores share ----------------------------------------
+
+    /**
+     * An entry does not name its store. With one directory for two stores,
+     * store `a` swept the entry of store `b` by its own rows: the object a row
+     * of `b` referenced again was purged instead of restored.
+     */
+    public function twoStoresOverOneQuarantineAreRefusedBeforeAnythingIsPurged(): void
+    {
+        $base = sys_get_temp_dir() . '/gc-shared-' . bin2hex(random_bytes(6));
+
+        try {
+            $a = new FileSystemStore('a', $base . '/a', $this->factory, quarantinePath: $base . '/q');
+            $b = new FileSystemStore('b', $base . '/b', $this->factory, quarantinePath: $base . '/q');
+            $path = 'docs/ab/cd/key1/original.jpg';
+            mkdir(\dirname($base . '/b/' . $path), 0o777, recursive: true);
+            file_put_contents($base . '/b/' . $path, 'live');
+            touch($base . '/b/' . $path, $this->clock->now()->getTimestamp() - 7200);
+
+            // the orphan of `b` goes into the quarantine while `b` runs alone
+            $this->run(['--orphans' => true, '--apply' => true], stores: new StoreRegistry([$b]));
+            Assert::false(is_file($base . '/b/' . $path));
+            // a row references it again, and the retention passes
+            $this->repository->save($this->row('back', $path, store: 'b'));
+            $this->clock->advance(new DateInterval('P8D'));
+
+            $both = $this->run(['--apply' => true, '--format' => 'json'], stores: new StoreRegistry([$a, $b]));
+
+            Assert::same($both->getStatusCode(), Command::FAILURE);
+            $json = $this->decode($both);
+            Assert::same(
+                $json['error'],
+                'Refusing to run: Stores "a" and "b" share the quarantine directory "' . realpath($base . '/q') . '". An entry '
+                . 'does not say which store it came from, so each store would purge the other\'s entries by its own rows. '
+                . 'Give every store a quarantine of its own.',
+            );
+            Assert::false(isset($json['quarantine']), 'nothing was swept');
+            Assert::same(\count(iterator_to_array($b->quarantined(), preserve_keys: false)), 1, 'the entry is still there');
+
+            // alone again, `b` restores what its row references
+            $alone = $this->json(['--apply' => true], stores: new StoreRegistry([$b]));
+
+            Assert::same($alone['quarantine'], ['restored' => 1, 'purged' => 0, 'kept' => 0, 'failed' => 0]);
+            Assert::same(file_get_contents($base . '/b/' . $path), 'live');
+        } finally {
+            FileHelper::removeDirectory($base);
+        }
+    }
+
+    public function aDryRunOverASharedQuarantineIsRefusedToo(): void
+    {
+        $base = sys_get_temp_dir() . '/gc-shared-' . bin2hex(random_bytes(6));
+
+        try {
+            $stores = new StoreRegistry([
+                new FileSystemStore('a', $base . '/a', $this->factory, quarantinePath: $base . '/q'),
+                new FileSystemStore('b', $base . '/b', $this->factory, quarantinePath: $base . '/q'),
+            ]);
+
+            $tester = $this->run([], stores: $stores);
+
+            Assert::same($tester->getStatusCode(), Command::FAILURE);
+            Assert::string($this->flatten($tester->getDisplay()))->contains('Refusing to run: Stores "a" and "b" share');
+            Assert::string($tester->getDisplay())->notContains('Dry run');
+        } finally {
+            FileHelper::removeDirectory($base);
+        }
+    }
+
     // ---- layout -------------------------------------------------------------
 
     public function theFlatLayoutMatchesDerivativesToTheirOriginal(): void

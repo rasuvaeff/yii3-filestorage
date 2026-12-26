@@ -25,6 +25,7 @@ use Rasuvaeff\Yii3Filestorage\Store\Layout\LayoutCompatibility;
 use Rasuvaeff\Yii3Filestorage\Store\MaintenanceStoreInterface;
 use Rasuvaeff\Yii3Filestorage\Store\PubliclyReadableStoreInterface;
 use Rasuvaeff\Yii3Filestorage\Store\RangeReadableStoreInterface;
+use Rasuvaeff\Yii3Filestorage\Store\SharedQuarantine;
 use Rasuvaeff\Yii3Filestorage\Store\StoreInterface;
 use Rasuvaeff\Yii3Filestorage\Store\StoreRegistry;
 use Rasuvaeff\Yii3Filestorage\Store\StoreUrlProviderInterface;
@@ -175,6 +176,12 @@ final class CheckCommand extends Command
             }
         }
         $io->table(['Name', 'Class', 'Layout', 'Capabilities'], $rows);
+
+        // An error, not a warning: filestorage:gc refuses to run until it is fixed.
+        $sharedQuarantine = SharedQuarantine::problem($this->stores);
+        if ($sharedQuarantine !== null) {
+            $errors[] = $sharedQuarantine;
+        }
         $publicStore = $this->firstPublicStore();
 
         $io->section('Metadata repository');

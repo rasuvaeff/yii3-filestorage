@@ -27,6 +27,7 @@ use Rasuvaeff\Yii3Filestorage\Store\Layout\ObjectLayoutInterface;
 use Rasuvaeff\Yii3Filestorage\Store\Layout\ObjectSet;
 use Rasuvaeff\Yii3Filestorage\Store\MaintenanceStoreInterface;
 use Rasuvaeff\Yii3Filestorage\Store\QuarantinedObject;
+use Rasuvaeff\Yii3Filestorage\Store\SharedQuarantine;
 use Rasuvaeff\Yii3Filestorage\Store\StoredObject;
 use Rasuvaeff\Yii3Filestorage\Store\StoredObjectId;
 use Rasuvaeff\Yii3Filestorage\Store\StoreInterface;
@@ -181,6 +182,11 @@ final class GcCommand extends Command
 
         if ($orphansRequested && $this->scopes instanceof FileScopeProviderInterface) {
             return $this->fail($input, $output, $io, $apply, $log, $this->scopedSweepRefusal());
+        }
+
+        $shared = SharedQuarantine::problem($this->stores);
+        if ($shared !== null) {
+            return $this->fail($input, $output, $io, $apply, $log, 'Refusing to run: ' . $shared);
         }
 
         if (!$apply) {
