@@ -29,11 +29,15 @@ use Rasuvaeff\Yii3Filestorage\Policy\PolicyRegistry;
 use Rasuvaeff\Yii3Filestorage\Policy\UploadPolicy;
 use Rasuvaeff\Yii3Filestorage\Repository\RepositoryInterface;
 use Rasuvaeff\Yii3Filestorage\Storage;
+use Rasuvaeff\Yii3Filestorage\StorageInterface;
+use Rasuvaeff\Yii3Filestorage\Store\BlobId;
+use Rasuvaeff\Yii3Filestorage\Store\BlobLedgerInterface;
 use Rasuvaeff\Yii3Filestorage\Store\StoreInterface;
 use Rasuvaeff\Yii3Filestorage\Store\StoreRegistry;
 use Rasuvaeff\Yii3Filestorage\Store\StoreResult;
 use Rasuvaeff\Yii3Filestorage\Store\StoreUrlProviderInterface;
 use Rasuvaeff\Yii3Filestorage\Test\InMemoryStore;
+use Rasuvaeff\Yii3Filestorage\Test\MemoryBlobLedger;
 use Rasuvaeff\Yii3Filestorage\Test\MemoryRepository;
 use Rasuvaeff\Yii3Filestorage\Tests\Support\StallingStream;
 use Rasuvaeff\Yii3Filestorage\Upload;
@@ -276,6 +280,73 @@ final class StorageTest
         Assert::true($storage->remove($file->id));
         Assert::null($storage->find($file->id));
         Assert::null($this->store->bytesAt($file->relativePath));
+    }
+
+    /**
+     * With deduplication on, a row may share its bytes with other rows, and
+     * only the ledger knows how many. The plain facade deleted the object
+     * outright: the other rows stayed, with nothing behind them.
+     */
+    public function removeRefusesAFileWhoseBytesTheLedgerShares(): void
+    {
+        $ledger = new MemoryBlobLedger($this->repository);
+        $storage = $this->storage(ledger: $ledger);
+        $first = $storage->add($this->upload('shared'));
+        $second = File::create(
+            id: 'second',
+            storeName: $first->storeName,
+            groupName: $first->groupName,
+            relativePath: $first->relativePath,
+            originalName: 'again.txt',
+            size: $first->size,
+            createdAt: $this->clock->now(),
+        );
+        $blob = BlobId::create($first->storeName, $first->relativePath);
+        $ledger->commit($ledger->reserve($blob, hash('sha256', 'shared'), 6, $this->clock->now()->add(new DateInterval('PT1H'))), $second);
+
+        try {
+            $storage->remove($first->id);
+            Assert::true(actual: false, message: 'remove() should have refused');
+        } catch (RemoveException $e) {
+            Assert::same(
+                $e->getMessage(),
+                "File \"{$first->id}\" shares its bytes with other files through the blob ledger. Remove it through "
+                . 'the deduplicating storage bound to ' . StorageInterface::class . ', which releases one reference; this '
+                . 'facade would delete the bytes of every file that shares them',
+            );
+        }
+
+        Assert::instanceOf($this->repository->find($first->id), File::class);
+        Assert::true($this->store->exists($first));
+    }
+
+    public function removeWithALedgerStillDeletesAFileOfItsOwn(): void
+    {
+        $storage = $this->storage(ledger: new MemoryBlobLedger($this->repository));
+        $file = $storage->add($this->upload('unique'));
+
+        Assert::true($storage->remove($file->id));
+        Assert::null($this->repository->find($file->id));
+        Assert::false($this->store->exists($file));
+    }
+
+    /**
+     * The facade minted for another proxy generator keeps the guard.
+     */
+    public function theFacadeWithOtherProxyUrlsKeepsTheLedger(): void
+    {
+        $ledger = new MemoryBlobLedger($this->repository);
+        $storage = $this->storage(ledger: $ledger);
+        $file = $storage->add($this->upload('shared'));
+        $blob = BlobId::create($file->storeName, $file->relativePath);
+        $ledger->commit($ledger->reserve($blob, hash('sha256', 'shared'), 6, $this->clock->now()->add(new DateInterval('PT1H'))), $file);
+
+        try {
+            $storage->withProxyUrls(null)->remove($file->id);
+            Assert::true(actual: false, message: 'remove() should have refused');
+        } catch (RemoveException) {
+            Assert::true($this->store->exists($file));
+        }
     }
 
     public function removeReturnsFalseForAnUnknownId(): void
@@ -739,6 +810,7 @@ final class StorageTest
         int $integrityHashMaxBytes = 0,
         ?ProxyUrlGeneratorInterface $proxyUrls = null,
         ?IdGeneratorInterface $idGenerator = null,
+        ?BlobLedgerInterface $ledger = null,
     ): Storage {
         return new Storage(
             stores: new StoreRegistry([$store ?? $this->store]),
@@ -754,6 +826,7 @@ final class StorageTest
             maxInlineBytes: $maxInlineBytes,
             integrityHashMaxBytes: $integrityHashMaxBytes,
             proxyUrls: $proxyUrls,
+            ledger: $ledger,
         );
     }
 }

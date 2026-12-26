@@ -92,6 +92,7 @@ return [
         DeliveryPolicyRegistry $deliveryPolicies,
         ClockInterface $clock,
         ?ProxyUrlGeneratorInterface $proxyUrls = null,
+        ?BlobLedgerInterface $ledger = null,
     ): Storage => new Storage(
         stores: $stores,
         repository: $repository,
@@ -106,6 +107,9 @@ return [
         maxInlineBytes: $params['rasuvaeff/yii3-filestorage']['maxInlineBytes'],
         integrityHashMaxBytes: $params['rasuvaeff/yii3-filestorage']['integrityHashMaxBytes'],
         proxyUrls: $proxyUrls,
+        // Bound by a deduplicating backend. With it the plain facade refuses
+        // to remove a file whose bytes other rows share.
+        ledger: $ledger,
     ),
 
     StorageInterface::class => Storage::class,
