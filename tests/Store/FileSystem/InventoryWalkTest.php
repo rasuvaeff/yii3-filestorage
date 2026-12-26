@@ -108,6 +108,24 @@ final class InventoryWalkTest
         yield 'a directory beside a file of the same stem' => ['a', 'a.txt', false];
     }
 
+    /**
+     * A name that is passed over does not end the directory: what sorts after
+     * it is still listed.
+     */
+    public function whatFollowsASkippedNameIsStillListed(): void
+    {
+        file_put_contents($this->root . '/c/.hidden', 'x');
+        file_put_contents($this->root . '/c/6.txt.part', 'x');
+        if (\DIRECTORY_SEPARATOR !== '\\') {
+            file_put_contents($this->root . '/c/6\\b.txt', 'x');
+        }
+        if (!@symlink($this->root . '/a', $this->root . '/c/6-link')) {
+            Assert::same(\PHP_OS_FAMILY, 'Windows', 'symlink() unexpectedly failed');
+        }
+
+        Assert::same([...(new InventoryWalk('.part'))->paths($this->root . '/c', 'c')], ['c/7.txt']);
+    }
+
     public function aDirectoryThatCannotBeListedIsEmpty(): void
     {
         $walk = new InventoryWalk('.part', static fn(string $directory): array|false => false);
