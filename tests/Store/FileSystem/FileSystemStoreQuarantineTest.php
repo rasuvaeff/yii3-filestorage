@@ -11,6 +11,7 @@ use Rasuvaeff\Yii3Filestorage\Exception\StoreException;
 use Rasuvaeff\Yii3Filestorage\File;
 use Rasuvaeff\Yii3Filestorage\Store\DerivativeDescriptor;
 use Rasuvaeff\Yii3Filestorage\Store\FileSystem\FileSystemStore;
+use Rasuvaeff\Yii3Filestorage\Store\FileSystem\InventoryWalk;
 use Rasuvaeff\Yii3Filestorage\Store\Layout\FlatSiblingLayout;
 use Rasuvaeff\Yii3Filestorage\Store\Layout\ObjectSet;
 use Rasuvaeff\Yii3Filestorage\Store\QuarantinedObject;
@@ -29,6 +30,7 @@ use Yiisoft\Files\FileHelper;
  */
 #[Test]
 #[Covers(FileSystemStore::class)]
+#[Covers(InventoryWalk::class)]
 final class FileSystemStoreQuarantineTest
 {
     private string $base;
@@ -97,6 +99,75 @@ final class FileSystemStoreQuarantineTest
 
         Assert::false(is_dir($this->root . '/docs/ab/cd/key'));
         Assert::true(is_file($this->root . '/docs/ab/cd/other/original.jpg'));
+    }
+
+    /**
+     * Review 1.0 pass 2, maintenance N11, the remainder: the sweep quarantines
+     * every orphan as an entry of its own, and a derivative named after
+     * `original.*` leaves last. Its name does not say that its directory is a
+     * key directory; having seen the original leave it does.
+     */
+    public function aKeyDirectoryGoesWithTheLastDerivativeThatFollowsItsOriginal(): void
+    {
+        $this->place('docs/ab/cd/key/original.jpg', 'orphan');
+        $this->place('docs/ab/cd/key/s-v1.webp', 'small');
+        $this->place('docs/ab/cd/key/thumb-v1.webp', 'thumb');
+
+        $this->store->quarantine(ObjectSet::tree(new StoredObjectId('docs/ab/cd/key/original.jpg')), $this->now);
+        Assert::true(is_dir($this->root . '/docs/ab/cd/key'), 'two derivatives are still inside');
+
+        $this->store->quarantine(ObjectSet::tree(new StoredObjectId('docs/ab/cd/key/s-v1.webp')), $this->now);
+        Assert::true(is_dir($this->root . '/docs/ab/cd/key'), 'one derivative is still inside');
+
+        $this->store->quarantine(ObjectSet::tree(new StoredObjectId('docs/ab/cd/key/thumb-v1.webp')), $this->now);
+        Assert::false(is_dir($this->root . '/docs/ab/cd/key'));
+        Assert::true(is_dir($this->root . '/docs/ab/cd'), 'the fan-out directory stays');
+    }
+
+    /**
+     * Without having seen the original leave, the directory of a file that
+     * does not own it may be a fan-out one — it stays.
+     */
+    public function aDerivativeAloneDoesNotTakeItsDirectory(): void
+    {
+        $this->place('docs/ab/cd/key/thumb-v1.webp', 'thumb');
+
+        $this->store->quarantine(ObjectSet::tree(new StoredObjectId('docs/ab/cd/key/thumb-v1.webp')), $this->now);
+
+        Assert::true(is_dir($this->root . '/docs/ab/cd/key'));
+    }
+
+    /**
+     * What was seen is one key directory, not its neighbours.
+     */
+    public function onlyTheDirectoryWhoseOriginalLeftIsRemembered(): void
+    {
+        $this->place('docs/ab/cd/key/original.jpg', 'orphan');
+        $this->place('docs/ab/cd/key/thumb-v1.webp', 'thumb');
+        $this->place('docs/ab/cd/other/thumb-v1.webp', 'thumb');
+
+        $this->store->quarantine(ObjectSet::tree(new StoredObjectId('docs/ab/cd/key/original.jpg')), $this->now);
+        $this->store->quarantine(ObjectSet::tree(new StoredObjectId('docs/ab/cd/other/thumb-v1.webp')), $this->now);
+        $this->store->quarantine(ObjectSet::tree(new StoredObjectId('docs/ab/cd/key/thumb-v1.webp')), $this->now);
+
+        Assert::true(is_dir($this->root . '/docs/ab/cd/other'));
+        Assert::false(is_dir($this->root . '/docs/ab/cd/key'));
+    }
+
+    /**
+     * A key reused after its directory was removed starts from nothing: the
+     * directory is forgotten once it is gone.
+     */
+    public function aRemovedKeyDirectoryIsForgotten(): void
+    {
+        $this->place('docs/ab/cd/key/original.jpg', 'orphan');
+        $this->store->quarantine(ObjectSet::tree(new StoredObjectId('docs/ab/cd/key/original.jpg')), $this->now);
+        Assert::false(is_dir($this->root . '/docs/ab/cd/key'));
+
+        $this->place('docs/ab/cd/key/thumb-v1.webp', 'thumb');
+        $this->store->quarantine(ObjectSet::tree(new StoredObjectId('docs/ab/cd/key/thumb-v1.webp')), $this->now);
+
+        Assert::true(is_dir($this->root . '/docs/ab/cd/key'));
     }
 
     /**

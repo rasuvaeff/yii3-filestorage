@@ -537,6 +537,16 @@ downloads. That fix is a cross-tenant read of every file whose id leaks. Instead
 the scope travels inside the signed token (`SignedPayload::$scopeId`) and is
 matched as a second predicate.
 
+**A `File` carries no scope, and that is settled.** The scope is the
+repository's filter, not a property of the object: a `File` read through a
+scoped repository belongs to the ambient tenant by construction, and one read
+from a maintenance entry point has no tenant to state. Code that runs outside
+a request — a queue job, a mail — names the tenant itself where it matters:
+`HmacProxyUrlGenerator::forScope()` with `Storage::withProxyUrls()`. Those
+live on the concrete classes on purpose, so `StorageInterface` and
+`ProxyUrlGeneratorInterface` stay free of tenancy for an installation that has
+none.
+
 ## Frozen decisions
 
 Two things cannot change after the first release, so they are settled now.
@@ -811,7 +821,7 @@ finishing what earlier runs left there. Without a quarantine
 | A quarantine that fails half-way puts back what it already moved | A row whose original was half-quarantined would have lost it to the retention |
 | The orphan inventory never contains hidden entries or names with a backslash (no path of a store holds one), and only the `ownedPrefixes` subtrees when the store declares them | The root of a public store is often shared with the application's own files |
 | A key the layout refuses is kept and warned about, never deleted with its directory | A flat key under `DirectoryLayout` used to take its whole fan-out bucket with it |
-| Quarantining an orphan removes its emptied key directory (`DirectoryLayout`), never a fan-out directory | One empty `<group>/ab/cd/<key>/` was left per swept orphan |
+| Quarantining an orphan removes its emptied key directory (`DirectoryLayout`), never a fan-out directory. A derivative that leaves after its `original.*` takes the directory along when both go in one run; one that outlives the run (too new, or cut off by `--limit`) leaves it empty | One empty `<group>/ab/cd/<key>/` was left per swept orphan. A derivative's name alone does not say that its directory is a key directory, so the store goes by having seen the original leave |
 | With `--orphans`, once the walk of a store is complete, `.part` files not written to for `--min-age` are removed outright (JSON `abandonedPartials`), within `--limit` | A crash mid-write left them for good — no listing saw them, and a public root served them. Stores opt in through `Store\AbandonedPartialsInterface`; both local stores do. This is the one deletion that skips the quarantine, and a `.part` of another program under a root the store shares looks the same as the store's own: declare `ownedPrefixes` there |
 
 **Cost.** Every run reads the whole quarantine: per page of 500 entries, one row

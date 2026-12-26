@@ -285,6 +285,19 @@ asserting only one half lets the operands be swapped undetected.
   file the inventory lists. The local inventory skips hidden entries and, with
   `ownedPrefixes`, everything outside them — a write outside is refused so no
   object of the store escapes its own sweep (review 1.0 B2).
+- **The inventory walk is `Store\FileSystem\InventoryWalk`** (`@internal`),
+  with the directory listing as a constructor seam. `InventoryWalkTest` counts
+  which directories a resumed walk opens — the only way the cursor cut
+  (review 1.0 B10) can be seen without timing. A store test that exercises
+  the walk carries `#[Covers(InventoryWalk::class)]`, or its mutants count as
+  uncovered.
+- **`FileSystemStore` remembers the key directories whose `original.*` it
+  quarantined while other files were inside** (an `ArrayObject`, the class's
+  only state, alive for one process). A derivative that leaves later takes
+  the emptied directory along; without that memory its directory could be a
+  fan-out one, which is never removed. Do not replace the memory with "remove
+  any emptied parent": a writer creates a fan-out directory and then opens its
+  file inside.
 - **One quarantine per store.** An entry does not name its store, and every
   store sweeps what it lists by its own rows. `Store\SharedQuarantine` finds
   two local stores over one directory and two stores listing the same entry;

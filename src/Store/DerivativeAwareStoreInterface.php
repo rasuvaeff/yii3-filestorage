@@ -34,8 +34,12 @@ interface DerivativeAwareStoreInterface extends StoreInterface
     public function derivativeStream(File $file, DerivativeDescriptor $derivative): ?StreamInterface;
 
     /**
-     * Writes atomically and enforces `$maxBytes` while copying, exactly like
-     * {@see StoreInterface::write()}.
+     * Publishes atomically and enforces `$maxBytes` before anything is
+     * published, exactly like {@see StoreInterface::write()}: a reader never
+     * sees a half-written derivative, and one over the cap never appears in
+     * the store. Where the bytes are counted is the store's own business — a
+     * local store counts while it copies into its staging file, a remote one
+     * while it spools, before the upload.
      *
      * @param int $maxBytes Zero means no cap.
      *
