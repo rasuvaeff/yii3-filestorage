@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## Unreleased
+## 0.10.4 — 2026-12-26
 
 - **Fixed (data loss):** the shared-quarantine refusal of 0.10.2 did not see a `PublicFileSystemStore`: it wraps a local store and is not one, so two stores over one empty quarantine passed `filestorage:check` and `filestorage:gc` when either was public. `PublicFileSystemStore::quarantinePath()` is new, and the check compares it.
 - **Fixed (data loss):** a derivative called `original` with the file's own extension got the file's path under `DirectoryLayout`, and a store wrote the rendition over the original. The layout refuses it (a `StoreException` from a store). `original` in another format is a derivative like any other.
