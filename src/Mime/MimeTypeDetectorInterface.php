@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Rasuvaeff\Yii3Filestorage\Mime;
 
-use Rasuvaeff\Yii3Filestorage\Exception\StoreException;
+use Rasuvaeff\Yii3Filestorage\Exception\UploadFailedException;
 use Rasuvaeff\Yii3Filestorage\Upload;
 
 /**
@@ -21,7 +21,7 @@ interface MimeTypeDetectorInterface
     /**
      * @return non-empty-string|null Null when the type could not be established.
      *
-     * @throws StoreException When the upload could not be read: a type taken from the part
+     * @throws UploadFailedException When the upload could not be read: a type taken from the part
      *         that did arrive would be a guess written down as a fact.
      */
     public function detect(Upload $upload): ?string;

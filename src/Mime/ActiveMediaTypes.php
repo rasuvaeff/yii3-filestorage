@@ -24,21 +24,22 @@ use InvalidArgumentException;
  *
  * Two tiers:
  *
- * - {@see self::SCRIPTABLE} executes *as the origin* — markup, script, XML a
+ * - **Scriptable** ({@see self::scriptable()}) executes *as the origin* — markup, script, XML a
  *   browser renders (and can style with XSLT). Never acceptable on a URL that
  *   cannot force a download.
- * - {@see self::PLUGIN} executes in a plugin or a separate viewer. Forced to
+ * - **Plugin** executes in a plugin or a separate viewer. Forced to
  *   download where a response can say so, but a permanent public PDF is a
  *   legitimate publication, so `check` does not refuse it.
  *
- * {@see self::DEFAULT} is both. SVG is the one people forget: an image
+ * The default list is both. It grows when a type turns out to be active, in
+ * any release, so read it through the methods. SVG is the one people forget: an image
  * everywhere else in a codebase, a scriptable document here.
  *
  * @api
  */
 final readonly class ActiveMediaTypes
 {
-    public const array SCRIPTABLE = [
+    private const array SCRIPTABLE = [
         'text/html',
         'application/xhtml+xml',
         'image/svg+xml',
@@ -57,12 +58,12 @@ final readonly class ActiveMediaTypes
         'application/atom+xml',
     ];
 
-    public const array PLUGIN = [
+    private const array PLUGIN = [
         'application/pdf',
         'application/x-shockwave-flash',
     ];
 
-    public const array DEFAULT = [...self::SCRIPTABLE, ...self::PLUGIN];
+    private const array DEFAULT = [...self::SCRIPTABLE, ...self::PLUGIN];
 
     /** Everything {@see self::fromConfig()} understands. */
     private const array OPTIONS = ['extra', 'allowInline'];
@@ -71,11 +72,11 @@ final readonly class ActiveMediaTypes
     private array $types;
 
     /**
-     * @param list<string> $types Replaces the defaults; see {@see self::withExtra()}.
+     * @param list<string>|null $types Replaces the defaults, which null stands for; see {@see self::withExtra()}.
      */
-    public function __construct(array $types = self::DEFAULT)
+    public function __construct(?array $types = null)
     {
-        $this->types = array_map($this->normalise(...), $types);
+        $this->types = array_map($this->normalise(...), $types ?? self::DEFAULT);
     }
 
     /**

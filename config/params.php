@@ -29,7 +29,7 @@ return [
         //                'referencesOwnedBy' => 'rows' | 'application'].
         // '*' is the fallback applied to every group without its own entry.
         'policies' => [
-            '*' => ['maxBytes' => 20_971_520],
+            '*' => ['maxBytes' => 20_971_520, 'maxPixels' => 40_000_000],
         ],
         // Group name => ['allowDirectPublicUrl' => bool, 'forceDownload' => bool].
         'delivery' => [

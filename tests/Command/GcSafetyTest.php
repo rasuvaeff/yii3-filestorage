@@ -435,7 +435,7 @@ final class GcSafetyTest
 
         Assert::same($minAge->getStatusCode(), Command::FAILURE);
         Assert::same(
-            $this->decode($minAge)['error'],
+            $this->decode($minAge)['errors'][0],
             'Invalid --min-age: expected an ISO 8601 duration such as PT1H',
         );
         Assert::same($retention->getStatusCode(), Command::FAILURE);
@@ -473,7 +473,7 @@ final class GcSafetyTest
             Assert::same($both->getStatusCode(), Command::FAILURE);
             $json = $this->decode($both);
             Assert::same(
-                $json['error'],
+                $json['errors'][0],
                 'Refusing to run: Stores "a" and "b" share the quarantine directory "' . realpath($base . '/q') . '". An entry '
                 . 'does not say which store it came from, so each store would purge the other\'s entries by its own rows. '
                 . 'Give every store a quarantine of its own.',
@@ -1603,5 +1603,48 @@ final class GcSafetyTest
     private function flatten(string $display): string
     {
         return trim((string) preg_replace('/[\s!]+/u', ' ', $display));
+    }
+
+    /**
+     * An entry nothing could be done about is work left undone. The run goes
+     * on past it, and the exit code says so.
+     */
+    public function anEntryThatCannotBeSettledFailsTheRun(): void
+    {
+        $this->store->corrupt('docs/a/old.bin', 'old');
+        $this->clock->advance(new DateInterval('PT2H'));
+        $this->run(['--orphans' => true, '--apply' => true]);
+        $this->clock->advance(new DateInterval('P8D'));
+        $store = new InterleavingStore($this->store);
+        $store->refuseEntriesHolding('docs/a/old.bin');
+
+        $tester = $this->run(['--apply' => true, '--format' => 'json'], stores: new StoreRegistry([$store]));
+        $json = $this->decode($tester);
+
+        Assert::same($tester->getStatusCode(), Command::FAILURE);
+        Assert::false($json['ok']);
+        Assert::same($json['errors'], ['1 quarantine entry could not be settled; see the log.']);
+        Assert::same($json['quarantine']['failed'], 1);
+    }
+
+    /**
+     * The policy of the groups nobody named may hand references over too. A
+     * filter by the named ones would never look at their rows.
+     */
+    public function rowsUnderAnApplicationOwnedFallbackAreReleased(): void
+    {
+        $this->stored('unnamed', 'whatever', 'whatever/aa/unnamed/original.jpg');
+        $this->clock->advance(new DateInterval('PT2H'));
+
+        $tester = new CommandTester(new GcCommand(
+            stores: new StoreRegistry([$this->store]),
+            repository: $this->repository,
+            clock: $this->clock,
+            references: new ListReferenceChecker(),
+            policies: new PolicyRegistry(['*' => new UploadPolicy(referencesOwnedBy: ReferenceAuthority::Application)]),
+        ));
+        $tester->execute(['--apply' => true]);
+
+        Assert::null($this->repository->find('unnamed'));
     }
 }

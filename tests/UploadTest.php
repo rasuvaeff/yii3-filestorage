@@ -70,27 +70,25 @@ final class UploadTest
             'data:image/png;base64,' . base64_encode('png bytes'),
             'logo.png',
             $this->factory,
-            $hint,
         );
 
         Assert::same($upload->stream()->getContents(), 'png bytes');
         Assert::same($upload->originalName, 'logo.png');
-        Assert::same($hint, 'image/png');
         Assert::same($upload->clientMediaTypeHint, 'image/png');
 
         // The marker without a media type: still base64, still no hint.
-        $markerOnly = Upload::fromDataUrl('data:;base64,' . base64_encode('x'), 'y.bin', $this->factory, $noHint);
+        $markerOnly = Upload::fromDataUrl('data:;base64,' . base64_encode('x'), 'y.bin', $this->factory);
         Assert::same($markerOnly->stream()->getContents(), 'x');
-        Assert::null($noHint);
+        Assert::null($markerOnly->clientMediaTypeHint);
     }
 
     /** RFC 2397 default: percent-encoded text, no base64 marker. */
     public function fromDataUrlDecodesThePercentEncodedForm(): void
     {
-        $upload = Upload::fromDataUrl('data:,a%20b%2Fc', 'note.txt', $this->factory, $hint);
+        $upload = Upload::fromDataUrl('data:,a%20b%2Fc', 'note.txt', $this->factory);
 
         Assert::same($upload->stream()->getContents(), 'a b/c');
-        Assert::null($hint);
+        Assert::null($upload->clientMediaTypeHint);
 
         // Percent-decoded, not left literal and not form-decoded: '+' stays
         // the plus it is in RFC 2397.
@@ -100,12 +98,12 @@ final class UploadTest
     /** No media type at all: the hint stays null, detection belongs to storage. */
     public function fromDataUrlWithoutABase64MarkerIsPlainText(): void
     {
-        $upload = Upload::fromDataUrl('data:text/plain,aGVsbG8=', 'x.txt', $this->factory, $hint);
+        $upload = Upload::fromDataUrl('data:text/plain,aGVsbG8=', 'x.txt', $this->factory);
 
         // Not base64-decoded: no marker means percent-encoded text, and the
         // literal '=' survives.
         Assert::same($upload->stream()->getContents(), 'aGVsbG8=');
-        Assert::same($hint, 'text/plain');
+        Assert::same($upload->clientMediaTypeHint, 'text/plain');
     }
 
     #[DataProvider('badDataUrlProvider')]
@@ -336,10 +334,9 @@ final class UploadTest
     #[DataProvider('rfc2397Provider')]
     public function fromDataUrlAcceptsTheOrdinaryRfc2397Forms(string $dataUrl, string $body, ?string $hint): void
     {
-        $upload = Upload::fromDataUrl($dataUrl, 'x.bin', $this->factory, $actualHint);
+        $upload = Upload::fromDataUrl($dataUrl, 'x.bin', $this->factory);
 
         Assert::same($upload->stream()->getContents(), $body);
-        Assert::same($actualHint, $hint);
         Assert::same($upload->clientMediaTypeHint, $hint);
     }
 

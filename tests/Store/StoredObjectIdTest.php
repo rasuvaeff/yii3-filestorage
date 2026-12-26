@@ -77,4 +77,46 @@ final class StoredObjectIdTest
         yield 'many dots' => ['a/.../b'];
         yield 'a single segment' => ['original.bin'];
     }
+
+    /**
+     * One object has one spelling: `a//b` and `a/./b` name the file `a/b` does,
+     * and two rows of the blob ledger would then stand for one object.
+     */
+    #[DataProvider('secondSpellingProvider')]
+    public function aSecondSpellingOfAPathIsRefused(string $path): void
+    {
+        Assert::false(StoredObjectId::isValid($path));
+
+        Expect::exception(InvalidArgumentException::class)->withMessageContaining('Invalid stored object path');
+
+        new StoredObjectId($path);
+    }
+
+    public static function secondSpellingProvider(): iterable
+    {
+        yield 'an empty segment' => ['a//b'];
+        yield 'a dot segment' => ['a/./b'];
+        yield 'a leading dot segment' => ['./a'];
+        yield 'a trailing dot segment' => ['a/.'];
+        yield 'a trailing slash' => ['a/b/'];
+        yield 'longer than a row can hold' => [str_repeat('a', 513)];
+        yield 'not UTF-8' => ["a/\xFF"];
+    }
+
+    #[DataProvider('ordinaryPathProvider')]
+    public function whatOnlyLooksLikeOneIsAccepted(string $path): void
+    {
+        Assert::true(StoredObjectId::isValid($path));
+        Assert::same((new StoredObjectId($path))->relativePath, $path);
+    }
+
+    public static function ordinaryPathProvider(): iterable
+    {
+        yield 'a hidden name' => ['a/.hidden'];
+        yield 'a name of three dots' => ['a/.../b'];
+        yield 'dots inside a name' => ['a..b/c.'];
+        yield 'a line break in a name' => ["a/b\nc"];
+        yield 'the longest path' => [str_repeat('a', 512)];
+        yield 'characters, not bytes' => [str_repeat('ж', 512)];
+    }
 }

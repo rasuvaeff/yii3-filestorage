@@ -158,9 +158,8 @@ final readonly class Upload
      * still happens at storage time.
      *
      * @param non-empty-string $originalName The data URL carries none.
-     * @param-out non-empty-string|null $clientMediaTypeHint
      *
-     * The media type is matched case-insensitively and returned in lower
+     * The media type becomes {@see self::$clientMediaTypeHint}, in lower
      * case; parameters such as `;charset=utf-8` are accepted and ignored, and
      * so is the case of `;base64`.
      *
@@ -175,7 +174,6 @@ final readonly class Upload
         string $dataUrl,
         string $originalName,
         StreamFactoryInterface $streamFactory,
-        ?string &$clientMediaTypeHint = null,
         int $maxSpoolBytes = self::DEFAULT_MAX_SPOOL_BYTES,
     ): self {
         if (!str_starts_with($dataUrl, 'data:')) {

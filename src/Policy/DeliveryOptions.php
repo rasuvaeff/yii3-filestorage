@@ -6,6 +6,7 @@ namespace Rasuvaeff\Yii3Filestorage\Policy;
 
 use Rasuvaeff\Yii3Filestorage\File;
 use Rasuvaeff\Yii3Filestorage\Mime\ActiveMediaTypes;
+use Rasuvaeff\Yii3Filestorage\Mime\WellFormedMediaType;
 use Rasuvaeff\Yii3Filestorage\Store\DerivativeDescriptor;
 
 /**
@@ -32,8 +33,8 @@ final readonly class DeliveryOptions
     public const string DEFAULT_DOWNLOAD_NAME = 'file';
 
     /**
-     * @param non-empty-string $responseMediaType
-     * @param non-empty-string $downloadName
+     * @param non-empty-string $responseMediaType Always fit for a header.
+     * @param non-empty-string $downloadName Always fit for a header.
      */
     private function __construct(public bool $forceDownload, public string $responseMediaType, public string $downloadName) {}
 
@@ -48,11 +49,15 @@ final readonly class DeliveryOptions
         // line break without becoming two headers.
         $name = str_replace(["\r", "\n", "\0"], '', $file->originalName);
 
-        $mediaType = $file->mimeType ?? self::DEFAULT_MEDIA_TYPE;
+        // A stored type is validated only as non-empty. One that is not a media
+        // type is not repaired: what it was meant to be decides whether it may
+        // be shown, and that is no longer known.
+        $mediaType = WellFormedMediaType::of($file->mimeType);
 
         return new self(
-            forceDownload: self::forceDownload($policy, $mediaType, $activeMediaTypes),
-            responseMediaType: $mediaType,
+            forceDownload: ($mediaType === null && $file->mimeType !== null)
+                || self::forceDownload($policy, $mediaType ?? self::DEFAULT_MEDIA_TYPE, $activeMediaTypes),
+            responseMediaType: $mediaType ?? self::DEFAULT_MEDIA_TYPE,
             downloadName: $name === '' ? self::DEFAULT_DOWNLOAD_NAME : $name,
         );
     }

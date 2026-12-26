@@ -7,7 +7,7 @@ namespace Rasuvaeff\Yii3Filestorage\Mime;
 use finfo;
 use InvalidArgumentException;
 use Override;
-use Rasuvaeff\Yii3Filestorage\Exception\StoreException;
+use Rasuvaeff\Yii3Filestorage\Exception\UploadFailedException;
 use Rasuvaeff\Yii3Filestorage\Stream\StreamReader;
 use Rasuvaeff\Yii3Filestorage\Upload;
 
@@ -62,7 +62,7 @@ final readonly class FinfoMimeTypeDetector implements MimeTypeDetectorInterface
         $stream->rewind();
 
         if ($stalled) {
-            throw new StoreException('Could not sniff upload: the stream returned no bytes before EOF');
+            throw new UploadFailedException('Could not sniff upload: the stream returned no bytes before EOF');
         }
 
         if ($bytes === '') {

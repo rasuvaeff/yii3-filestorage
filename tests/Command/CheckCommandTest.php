@@ -133,10 +133,10 @@ final class CheckCommandTest
         Assert::same($decoded['groups'], [
             [
                 'group' => '*',
-                'accepts' => [],
+                'allowedMimeTypes' => [],
                 'maxBytes' => 0,
                 'maxPixels' => 40_000_000,
-                'directPublicUrl' => false,
+                'allowDirectPublicUrl' => false,
             ],
         ]);
         // The log is the decorated report the text mode would have printed —

@@ -56,12 +56,18 @@ use Symfony\Component\Console\Style\SymfonyStyle;
 #[AsCommand(name: 'filestorage:import', description: 'Import a directory tree through the ordinary write path')]
 final class ImportCommand extends Command
 {
-    /**
-     * Under `build/`, which every package here already gitignores, so a manifest
-     * left behind by an import does not turn up in a commit.
-     */
-    private const string DEFAULT_MANIFEST = 'build/filestorage-import.jsonl';
+    /** Beside the rest of what an application writes while it runs. */
+    private const string DEFAULT_MANIFEST = 'runtime/filestorage-import.jsonl';
 
+    /** Where the default was before 0.11. */
+    private const string FORMER_MANIFEST = 'build/filestorage-import.jsonl';
+
+    /**
+     * Built by the container. The command's name, options, exit codes and
+     * JSON are the contract; what it is built from is not.
+     *
+     * @internal
+     */
     public function __construct(
         private readonly StorageInterface $storage,
         private readonly StreamFactoryInterface $streams,
@@ -92,7 +98,7 @@ final class ImportCommand extends Command
     {
         $io = new SymfonyStyle($input, $output);
         $apply = (bool) ($input->getOptions()['apply'] ?? false);
-        $limit = max(1, (int) $input->getOption('limit'));
+        $limit = Numbers::positive($input, 'limit') ?? 1;
         $group = $this->stringOption($input, 'group');
         $store = $this->stringOption($input, 'store');
         $manifestPath = $this->stringOption($input, 'manifest') ?? self::DEFAULT_MANIFEST;
@@ -113,6 +119,19 @@ final class ImportCommand extends Command
 
         if (!$apply) {
             $io->note('Dry run. Nothing is imported and the manifest is untouched — pass --apply to act.');
+        }
+
+        // Without its manifest a second run imports everything again, so a
+        // moved default must not lose the old one silently.
+        if ($manifestPath === self::DEFAULT_MANIFEST && !is_file($manifestPath) && is_file(self::FORMER_MANIFEST)) {
+            $io->error(sprintf(
+                'The default manifest moved from "%s" to "%s", and there is one at the old path. Move it, or pass '
+                . '--manifest=%1$s — without it this run would import the same files again.',
+                self::FORMER_MANIFEST,
+                self::DEFAULT_MANIFEST,
+            ));
+
+            return Command::FAILURE;
         }
 
         $done = $this->readManifest($manifestPath);

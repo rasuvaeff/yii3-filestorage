@@ -17,7 +17,7 @@ use Rasuvaeff\Yii3Filestorage\Command\GcCommand;
 use Rasuvaeff\Yii3Filestorage\Command\ImportCommand;
 use Rasuvaeff\Yii3Filestorage\Command\StatCommand;
 use Rasuvaeff\Yii3Filestorage\Command\VerifyCommand;
-use Rasuvaeff\Yii3Filestorage\Exception\RemoveException;
+use Rasuvaeff\Yii3Filestorage\Exception\FileNotRemovedException;
 use Rasuvaeff\Yii3Filestorage\Id\IdGeneratorInterface;
 use Rasuvaeff\Yii3Filestorage\Id\Uuid7IdGenerator;
 use Rasuvaeff\Yii3Filestorage\Mime\ActiveMediaTypes;
@@ -226,7 +226,7 @@ final class ConfigWiringTest
         $blob = BlobId::create($file->storeName, $file->relativePath);
         $ledger->commit($ledger->reserve($blob, hash('sha256', 'shared'), 6, new DateTimeImmutable('2026-01-01T01:00:00+00:00')), $file, new \DateTimeImmutable('2100-01-01T00:00:00+00:00'));
 
-        Expect::exception(RemoveException::class)->withMessageContaining('shares its bytes with other files through the blob ledger');
+        Expect::exception(FileNotRemovedException::class)->withMessageContaining('shares its bytes with other files through the blob ledger');
 
         $storage->remove($file->id);
     }

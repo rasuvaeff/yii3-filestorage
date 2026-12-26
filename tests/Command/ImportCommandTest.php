@@ -26,6 +26,7 @@ use Rasuvaeff\Yii3Filestorage\Test\MemoryRepository;
 use Rasuvaeff\Yii3Filestorage\Tests\Support\UnflushableManifestStream;
 use RuntimeException;
 use Symfony\Component\Console\Command\Command;
+use Symfony\Component\Console\Exception\InvalidOptionException;
 use Symfony\Component\Console\Tester\CommandTester;
 use Testo\Assert;
 use Testo\Codecov\Covers;
@@ -382,18 +383,16 @@ final class ImportCommandTest
         Assert::string($this->normalise($tester->getDisplay()))->contains('is not a readable directory');
     }
 
-    /**
-     * `--limit=0` is a typo, not an instruction to do nothing. Clamped to one,
-     * so the run makes progress and the operator sees it did.
-     */
-    public function aLimitOfZeroStillImportsOneFile(): void
+    public function aLimitOfZeroImportsNothing(): void
     {
         $this->file('a.txt', 'one');
-        $this->file('b.txt', 'two');
 
-        $this->run(['--apply' => true, '--limit' => '0']);
-
-        Assert::same($this->repository->count(), 1);
+        try {
+            $this->run(['--apply' => true, '--limit' => '0']);
+            Assert::fail('a limit of zero should be refused');
+        } catch (InvalidOptionException) {
+            Assert::same($this->repository->count(), 0);
+        }
     }
 
     /**
@@ -959,5 +958,45 @@ final class ImportCommandTest
             clock: $clock,
             defaultUrlTtl: new DateInterval('PT1H'),
         );
+    }
+
+    /**
+     * The default manifest moved in 0.11. Not finding the old one would import
+     * every file a second time.
+     */
+    public function aManifestAtTheFormerDefaultStopsTheRun(): void
+    {
+        $this->file('a.txt', 'one');
+        $here = (string) getcwd();
+        $base = sys_get_temp_dir() . '/import-cwd-' . bin2hex(random_bytes(6));
+        FileHelper::ensureDirectory($base . '/build');
+        FileHelper::ensureDirectory($base . '/runtime');
+        file_put_contents($base . '/build/filestorage-import.jsonl', '');
+
+        try {
+            chdir($base);
+            $run = function (array $options): CommandTester {
+                $tester = new CommandTester(new ImportCommand($this->storage(null), $this->factory));
+                $tester->execute(['directory' => $this->source, '--apply' => true, ...$options]);
+
+                return $tester;
+            };
+
+            $stopped = $run([]);
+            Assert::same($stopped->getStatusCode(), Command::FAILURE);
+            Assert::string((string) preg_replace('/\s+/', ' ', $stopped->getDisplay()))
+                ->contains('moved from "build/filestorage-import.jsonl" to "runtime/filestorage-import.jsonl"');
+            Assert::same($this->repository->count(), 0);
+
+            Assert::same($run(['--manifest' => 'build/filestorage-import.jsonl'])->getStatusCode(), Command::SUCCESS);
+            Assert::same($this->repository->count(), 1);
+
+            rename($base . '/build/filestorage-import.jsonl', $base . '/runtime/filestorage-import.jsonl');
+            Assert::same($run([])->getStatusCode(), Command::SUCCESS);
+            Assert::same($this->repository->count(), 1, 'the moved manifest is read');
+        } finally {
+            chdir($here);
+            FileHelper::removeDirectory($base);
+        }
     }
 }

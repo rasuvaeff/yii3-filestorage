@@ -78,6 +78,27 @@ final readonly class PolicyRegistry
     }
 
     /**
+     * The groups whose references the application owns, or null when the
+     * fallback policy says so too: then any group this registry does not name
+     * is one, and no list can stand for them.
+     *
+     * @internal
+     *
+     * @return list<non-empty-string>|null
+     */
+    public function applicationOwnedGroups(): ?array
+    {
+        if ($this->fallback->referencesOwnedBy === ReferenceAuthority::Application) {
+            return null;
+        }
+
+        return array_keys(array_filter(
+            $this->policies,
+            static fn(UploadPolicy $policy): bool => $policy->referencesOwnedBy === ReferenceAuthority::Application,
+        ));
+    }
+
+    /**
      * @param non-empty-string $groupName
      */
     public function for(string $groupName): UploadPolicy

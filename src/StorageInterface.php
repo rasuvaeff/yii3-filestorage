@@ -8,12 +8,14 @@ use DateTimeImmutable;
 use Psr\Http\Message\StreamInterface;
 use Rasuvaeff\Yii3Filestorage\Exception\AddException;
 use Rasuvaeff\Yii3Filestorage\Exception\ContentTooLargeException;
+use Rasuvaeff\Yii3Filestorage\Exception\FileNotRemovedException;
 use Rasuvaeff\Yii3Filestorage\Exception\InvalidConfigException;
 use Rasuvaeff\Yii3Filestorage\Exception\PolicyViolationException;
 use Rasuvaeff\Yii3Filestorage\Exception\RemoveException;
 use Rasuvaeff\Yii3Filestorage\Exception\SizeLimitExceededException;
 use Rasuvaeff\Yii3Filestorage\Exception\StoreException;
 use Rasuvaeff\Yii3Filestorage\Exception\UnsupportedMediaTypeException;
+use Rasuvaeff\Yii3Filestorage\Exception\UploadFailedException;
 use Rasuvaeff\Yii3Filestorage\Exception\UploadSizeException;
 use Rasuvaeff\Yii3Filestorage\Exception\UploadTooLargeException;
 
@@ -58,6 +60,7 @@ interface StorageInterface
      *         the ingress (the spool cap, a data URL over its limit).
      * @throws AddException When anything fails after the write; the object is
      *         removed where it can be identified.
+     * @throws UploadFailedException When the upload itself could not be read.
      * @throws StoreException When the store could not write.
      * @throws InvalidConfigException When `$storeName` names no registered store.
      * @throws \InvalidArgumentException When the group name, the metadata or
@@ -82,6 +85,7 @@ interface StorageInterface
      * @return bool False when there was no such file.
      *
      * @throws RemoveException When the row is gone but its object could not be deleted.
+     * @throws FileNotRemovedException When nothing was removed: the facade refused, or could not do it.
      */
     public function remove(string $id): bool;
 

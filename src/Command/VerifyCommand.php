@@ -6,6 +6,7 @@ namespace Rasuvaeff\Yii3Filestorage\Command;
 
 use Override;
 use Rasuvaeff\Yii3Filestorage\Exception\InvalidConfigException;
+use Rasuvaeff\Yii3Filestorage\Exception\StoreException;
 use Rasuvaeff\Yii3Filestorage\File;
 use Rasuvaeff\Yii3Filestorage\Repository\MaintenanceRepositoryInterface;
 use Rasuvaeff\Yii3Filestorage\Store\StoreInterface;
@@ -40,6 +41,12 @@ use Symfony\Component\Console\Output\OutputInterface;
 #[AsCommand(name: 'filestorage:verify', description: 'Check that every file row still has its object')]
 final class VerifyCommand extends Command
 {
+    /**
+     * Built by the container. The command's name, options, exit codes and
+     * JSON are the contract; what it is built from is not.
+     *
+     * @internal
+     */
     public function __construct(
         private readonly StoreRegistry $stores,
         private readonly MaintenanceRepositoryInterface $repository,
@@ -63,7 +70,7 @@ final class VerifyCommand extends Command
         $log = [];
         $io = Json::style($input, $output, $log);
         $deep = (bool) ($input->getOptions()['deep'] ?? false);
-        $limit = max(1, (int) $input->getOption('limit'));
+        $limit = Numbers::positive($input, 'limit') ?? 1;
         $after = $this->stringOption($input, 'after');
 
         $checked = 0;
@@ -72,7 +79,7 @@ final class VerifyCommand extends Command
         $unreadable = 0;
         $last = null;
 
-        /** @var list<array{id: string, problem: string, relativePath: string}> $problems */
+        /** @var list<array{id: string, storeName: string, relativePath: string, problem: string}> $problems */
         $problems = [];
 
         while ($checked < $limit) {
@@ -96,10 +103,19 @@ final class VerifyCommand extends Command
                     'corrupt' => $mismatched++,
                     'unreadable' => $unreadable++,
                 };
-                $problems[] = ['id' => $file->id, 'problem' => $problem, 'relativePath' => $file->relativePath];
+                $problems[] = [
+                    'id' => $file->id,
+                    'storeName' => $file->storeName,
+                    'relativePath' => $file->relativePath,
+                    'problem' => $problem,
+                ];
                 $io->text(sprintf('  %s: %s (%s)', $problem, $file->id, $file->relativePath));
             }
         }
+
+        // Null once the last row was checked: a caller that loops stops there.
+        $next = $checked >= $limit && $last !== null
+            && iterator_to_array($this->repository->files($last, 1), preserve_keys: false) !== [] ? $last : null;
 
         $io->text(sprintf('Checked %d row%s.', $checked, $checked === 1 ? '' : 's'));
         // Printed even on success: it is what the next invocation resumes from.
@@ -109,7 +125,7 @@ final class VerifyCommand extends Command
 
         if ($missing === 0 && $mismatched === 0 && $unreadable === 0) {
             $io->success('Every row has its object.');
-            $this->maybeJson($input, $output, $log, $deep, $limit, $checked, $last, $problems);
+            $this->maybeJson($input, $output, $log, $deep, $limit, $checked, $next, $problems);
 
             return Command::SUCCESS;
         }
@@ -121,14 +137,14 @@ final class VerifyCommand extends Command
             ($mismatched === 0 ? '' : sprintf(', %d with the wrong content', $mismatched))
             . ($unreadable === 0 ? '' : sprintf(', %d that could not be read to the end', $unreadable)),
         ));
-        $this->maybeJson($input, $output, $log, $deep, $limit, $checked, $last, $problems);
+        $this->maybeJson($input, $output, $log, $deep, $limit, $checked, $next, $problems);
 
         return Command::FAILURE;
     }
 
     /**
      * @param array<int, string> $log
-     * @param list<array{id: string, problem: string, relativePath: string}> $problems
+     * @param list<array{id: string, storeName: string, relativePath: string, problem: string}> $problems
      */
     private function maybeJson(
         InputInterface $input,
@@ -137,7 +153,7 @@ final class VerifyCommand extends Command
         bool $deep,
         int $limit,
         int $checked,
-        ?string $last,
+        ?string $next,
         array $problems,
     ): void {
         if (!Json::enabled($input)) {
@@ -145,14 +161,16 @@ final class VerifyCommand extends Command
         }
 
         Json::emit($output, [
+            'ok' => $problems === [],
+            'errors' => [],
             'deep' => $deep,
             'limit' => $limit,
             'checked' => $checked,
-            'lastId' => $last,
             'missing' => \count(array_filter($problems, static fn(array $p): bool => $p['problem'] === 'missing')),
             'corrupt' => \count(array_filter($problems, static fn(array $p): bool => $p['problem'] === 'corrupt')),
             'unreadable' => \count(array_filter($problems, static fn(array $p): bool => $p['problem'] === 'unreadable')),
             'problems' => $problems,
+            'nextCursor' => Json::cursor($next),
             'log' => $log,
         ]);
     }
@@ -169,6 +187,22 @@ final class VerifyCommand extends Command
             return 'missing';
         }
 
+        try {
+            return $this->inspectObject($store, $file, $deep);
+        } catch (StoreException) {
+            // The store could not tell. One unreachable object must not end
+            // the run, and it is not known to be missing.
+            return 'unreadable';
+        }
+    }
+
+    /**
+     * @return 'missing'|'corrupt'|'unreadable'|null
+     *
+     * @throws StoreException
+     */
+    private function inspectObject(StoreInterface $store, File $file, bool $deep): ?string
+    {
         if (!$store->exists($file)) {
             return 'missing';
         }

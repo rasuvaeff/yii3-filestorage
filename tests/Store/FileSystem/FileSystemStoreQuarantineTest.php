@@ -667,9 +667,9 @@ final class FileSystemStoreQuarantineTest
             return;
         }
 
-        $deep = $this->base . '/' . implode('/', array_fill(0, 15, str_repeat('q', 200)));
+        $deep = $this->base . '/' . implode('/', array_fill(0, 18, str_repeat('q', 200)));
         $store = new FileSystemStore('upload', $this->root, $this->factory, quarantinePath: $deep);
-        $long = 'k/' . implode('/', array_fill(0, 8, str_repeat('b', 200))) . '/x.bin';
+        $long = 'k/' . str_repeat('b', 200) . '/' . str_repeat('b', 200) . '/' . str_repeat('b', 80) . '/x.bin';
         $this->place('k/a.bin', 'first');
         $this->place($long, 'second');
 

@@ -213,4 +213,36 @@ final class DeliveryOptionsTest
             mimeType: $mimeType,
         );
     }
+
+    /**
+     * A stored type is validated only as non-empty and ends up in a header.
+     * Taking the line breaks out of one glues its tokens into a type no list
+     * knows, so it is not repaired: the file is a download of unknown bytes.
+     */
+    #[DataProvider('malformedTypeProvider')]
+    public function aStoredTypeThatIsNoMediaTypeIsAForcedDownload(string $stored): void
+    {
+        $options = DeliveryOptions::fromFile($this->file(mimeType: $stored), new DeliveryPolicy(forceDownload: false));
+
+        Assert::same($options->responseMediaType, 'application/octet-stream');
+        Assert::true($options->forceDownload);
+    }
+
+    public static function malformedTypeProvider(): iterable
+    {
+        yield 'a line break inside' => ["text/ht\r\nml"];
+        yield 'a second header' => ["image/svg+xml\r\nX: y"];
+        yield 'no subtype' => ['image'];
+    }
+
+    public function aStoredTypeIsTrimmedAndKeepsItsParameters(): void
+    {
+        $options = DeliveryOptions::fromFile(
+            $this->file(mimeType: ' text/plain; charset=utf-8 '),
+            new DeliveryPolicy(forceDownload: false),
+        );
+
+        Assert::same($options->responseMediaType, 'text/plain; charset=utf-8');
+        Assert::false($options->forceDownload);
+    }
 }

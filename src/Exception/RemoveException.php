@@ -9,7 +9,8 @@ use RuntimeException;
 /**
  * The metadata row was removed but its physical object was not.
  *
- * The remaining object is a reclaimable orphan: no row references it.
+ * The remaining object is a reclaimable orphan: no row references it. A removal
+ * that left the row in place is a {@see FileNotRemovedException}.
  *
  * @api
  */

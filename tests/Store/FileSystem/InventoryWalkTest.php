@@ -158,4 +158,18 @@ final class InventoryWalkTest
             return scandir($directory);
         });
     }
+
+    /**
+     * A name no object can have is somebody else's file. Listing it would
+     * throw from the middle of the walk and end `gc --orphans` on every run.
+     */
+    public function aPathNoObjectCanHaveIsPassedOver(): void
+    {
+        $deep = implode('/', array_fill(0, 3, str_repeat('d', 200)));
+        FileHelper::ensureDirectory($this->root . '/c/' . $deep);
+        file_put_contents($this->root . '/c/' . $deep . '/8.txt', 'x');
+        file_put_contents($this->root . '/c/9.txt', 'x');
+
+        Assert::same([...(new InventoryWalk('.part'))->paths($this->root . '/c', 'c')], ['c/7.txt', 'c/9.txt']);
+    }
 }

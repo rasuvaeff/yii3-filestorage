@@ -61,9 +61,9 @@ final class InterleavingRepository implements MaintenanceRepositoryInterface
     }
 
     #[Override]
-    public function files(?string $afterId = null, int $limit = 1000): iterable
+    public function files(?string $afterId = null, int $limit = 1000, ?array $groupNames = null): iterable
     {
-        return $this->repository->files($afterId, $limit);
+        return $this->repository->files($afterId, $limit, $groupNames);
     }
 
     #[Override]

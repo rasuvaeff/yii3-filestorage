@@ -5,15 +5,20 @@ declare(strict_types=1);
 namespace Rasuvaeff\Yii3Filestorage\Tests\Command;
 
 use Nyholm\Psr7\Factory\Psr17Factory;
+use Rasuvaeff\Understudy\Arg;
+use Rasuvaeff\Understudy\Invocation;
+use Rasuvaeff\Understudy\Understudy;
 use Rasuvaeff\Yii3Filestorage\Command\CheckCommand;
 use Rasuvaeff\Yii3Filestorage\Command\GcCommand;
 use Rasuvaeff\Yii3Filestorage\Command\Json;
 use Rasuvaeff\Yii3Filestorage\Command\StatCommand;
 use Rasuvaeff\Yii3Filestorage\Command\VerifyCommand;
+use Rasuvaeff\Yii3Filestorage\Exception\StoreException;
 use Rasuvaeff\Yii3Filestorage\File;
 use Rasuvaeff\Yii3Filestorage\Policy\DeliveryPolicyRegistry;
 use Rasuvaeff\Yii3Filestorage\Policy\PolicyRegistry;
 use Rasuvaeff\Yii3Filestorage\Repository\FileScopeProviderInterface;
+use Rasuvaeff\Yii3Filestorage\Store\StoreInterface;
 use Rasuvaeff\Yii3Filestorage\Store\StoreRegistry;
 use Rasuvaeff\Yii3Filestorage\Test\InMemoryStore;
 use Rasuvaeff\Yii3Filestorage\Test\MemoryRepository;
@@ -22,9 +27,12 @@ use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Tester\CommandTester;
 use Testo\Assert;
 use Testo\Codecov\Covers;
+use Testo\Data\DataProvider;
 use Testo\Lifecycle\BeforeTest;
 use Testo\Test;
 use Yiisoft\Test\Support\Clock\StaticClock;
+
+use function Rasuvaeff\Understudy\when;
 
 #[Test]
 #[Covers(Json::class)]
@@ -54,7 +62,7 @@ final class JsonOutputTest
         $decoded = $this->jsonOutput(new StatCommand($this->repository), ['--format' => 'json']);
 
         Assert::same($decoded['total'], ['files' => 2, 'bytes' => 10]);
-        Assert::same($decoded['groups'], ['docs' => ['files' => 2, 'bytes' => 10]]);
+        Assert::same($decoded['groups'], [['group' => 'docs', 'files' => 2, 'bytes' => 10]]);
         Assert::same($decoded['distinctObjects'], 2);
         Assert::same($decoded['sharedRows'], 0);
         Assert::false($decoded['scoped']);
@@ -72,11 +80,11 @@ final class JsonOutputTest
         );
 
         Assert::true($decoded['scoped']);
-        Assert::same($decoded['groups'], ['docs' => ['files' => 1, 'bytes' => 5]]);
+        Assert::same($decoded['groups'], [['group' => 'docs', 'files' => 1, 'bytes' => 5]]);
         Assert::same($decoded['total'], ['files' => 1, 'bytes' => 5]);
-        Assert::false(isset($decoded['distinctObjects']));
-        Assert::false(isset($decoded['sharedRows']));
-        Assert::false(isset($decoded['sharedBytes']));
+        Assert::true(\array_key_exists('distinctObjects', $decoded) && $decoded['distinctObjects'] === null);
+        Assert::true(\array_key_exists('sharedRows', $decoded) && $decoded['sharedRows'] === null);
+        Assert::true(\array_key_exists('sharedBytes', $decoded) && $decoded['sharedBytes'] === null);
     }
 
     public function statWithNothingStoredStillReports(): void
@@ -240,7 +248,7 @@ final class JsonOutputTest
         Assert::same($decoded['deep'], expected: false);
         Assert::same($decoded['limit'], 10_000);
         Assert::same($decoded['checked'], 1);
-        Assert::same($decoded['lastId'], 'a');
+        Assert::null($decoded['nextCursor'], 'the last row was checked');
         Assert::same($decoded['missing'], 0);
         Assert::same($decoded['corrupt'], 0);
         Assert::same($decoded['problems'], []);
@@ -296,6 +304,90 @@ final class JsonOutputTest
     }
 
     /** The scoped orphan-sweep refusal is an error object, not decorated text. */
+    /**
+     * One envelope for every command that reports: a script reads the same
+     * four keys whatever it ran, and a key never comes and goes with the mode.
+     */
+    #[DataProvider('envelopeProvider')]
+    public function everyReportHasTheSameEnvelopeInEveryMode(string $command, array $options, array $keys): void
+    {
+        $this->storeFile('a', 'docs');
+        $stores = new StoreRegistry([$this->store]);
+        $clock = new StaticClock(new \DateTimeImmutable('2026-01-01T00:00:00+00:00'));
+
+        $decoded = $this->jsonOutput(match ($command) {
+            'stat' => new StatCommand($this->repository),
+            'scoped stat' => new StatCommand($this->repository, $this->tenantScope()),
+            'verify' => new VerifyCommand($stores, $this->repository),
+            'gc' => new GcCommand($stores, $this->repository, $clock),
+        }, $options + ['--format' => 'json']);
+
+        Assert::same(array_keys($decoded), $keys);
+    }
+
+    public static function envelopeProvider(): iterable
+    {
+        $stat = ['ok', 'errors', 'scoped', 'groups', 'total', 'distinctObjects', 'sharedRows', 'sharedBytes', 'windowed', 'nextCursor', 'log'];
+        yield 'stat' => ['stat', [], $stat];
+        yield 'stat under a tenant' => ['scoped stat', [], $stat];
+        yield 'stat with nothing left' => ['stat', ['--after' => 'z'], $stat];
+        yield 'verify' => ['verify', [], [
+            'ok', 'errors', 'deep', 'limit', 'checked', 'missing', 'corrupt', 'unreadable', 'problems', 'nextCursor', 'log',
+        ]];
+        $gc = [
+            'ok', 'errors', 'applied', 'releasedRows', 'blobsCollected', 'orphanObjects', 'orphansTooNew', 'orphansUndated',
+            'objectsScanned', 'orphanSweepSkipped', 'abandonedPartials', 'quarantine', 'nextCursor', 'log',
+        ];
+        yield 'gc' => ['gc', [], $gc];
+        yield 'gc with the sweep' => ['gc', ['--orphans' => true], $gc];
+        yield 'gc refused' => ['gc', ['--min-age' => 'soon'], $gc];
+    }
+
+    /**
+     * A caller that loops until `nextCursor` is null used to have `lastId`,
+     * which never was.
+     */
+    public function verifyHandsOutACursorUntilTheLastRow(): void
+    {
+        $this->storeFile('a', 'docs');
+        $this->storeFile('b', 'docs');
+        $verify = fn(array $options): array => $this->jsonOutput(
+            new VerifyCommand(new StoreRegistry([$this->store]), $this->repository),
+            $options + ['--format' => 'json', '--limit' => '1'],
+        );
+
+        Assert::same($verify([])['nextCursor'], ['store' => null, 'after' => 'a']);
+        Assert::null($verify(['--after' => 'a'])['nextCursor']);
+    }
+
+    /**
+     * A store that cannot tell throws. One such row is reported and the run
+     * goes on; it is not called missing.
+     */
+    public function verifyReportsARowItsStoreCannotAnswerFor(): void
+    {
+        $this->storeFile('a', 'docs');
+        $this->storeFile('b', 'docs');
+        $store = Understudy::delegate(StoreInterface::class, $this->store);
+        when(static fn(): bool => $store->exists(Arg::any()))->answers(
+            fn(Invocation $call): bool => $call->arg('file')->id === 'a'
+                ? throw new StoreException('the bucket is unreachable')
+                : $this->store->exists($call->arg('file')),
+        );
+
+        $decoded = $this->jsonOutput(new VerifyCommand(new StoreRegistry([$store]), $this->repository), ['--format' => 'json']);
+
+        Assert::false($decoded['ok']);
+        Assert::same($decoded['checked'], 2);
+        Assert::same($decoded['unreadable'], 1);
+        Assert::same($decoded['problems'], [[
+            'id' => 'a',
+            'storeName' => $this->store->name(),
+            'relativePath' => (string) $this->repository->find('a')?->relativePath,
+            'problem' => 'unreadable',
+        ]]);
+    }
+
     public function gcScopedRefusalIsAJsonError(): void
     {
         $decoded = $this->jsonOutput(
@@ -310,8 +402,8 @@ final class JsonOutputTest
         );
 
         Assert::false($decoded['applied']);
-        Assert::string($decoded['error'] ?? null);
-        Assert::true(str_contains((string) $decoded['error'], 'Refusing --orphans'));
+        Assert::false($decoded['ok']);
+        Assert::string($decoded['errors'][0] ?? null)->contains('Refusing --orphans');
         Assert::true(\is_array($decoded['log']));
     }
 

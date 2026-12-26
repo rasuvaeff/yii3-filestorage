@@ -41,6 +41,11 @@ use Symfony\Component\Console\Output\OutputInterface;
 final class StatCommand extends Command
 {
     /**
+     * Built by the container. The command's name, options, exit codes and
+     * JSON are the contract; what it is built from is not.
+     *
+     * @internal
+     *
      * @param FileScopeProviderInterface|null $scopes Present when the
      *        installation is multi-tenant, which makes the physical half of the
      *        report unknowable from here.
@@ -57,7 +62,7 @@ final class StatCommand extends Command
     {
         $this
             ->addOption('after', null, InputOption::VALUE_REQUIRED, 'Resume after this file id')
-            ->addOption('limit', null, InputOption::VALUE_REQUIRED, 'Stop after this many rows (0: no limit)', '0');
+            ->addOption('limit', null, InputOption::VALUE_REQUIRED, 'Stop after this many rows (default: all of them)');
 
         Json::configure($this);
     }
@@ -77,7 +82,7 @@ final class StatCommand extends Command
         $sharedBytes = 0;
         $options = $input->getOptions();
         $after = isset($options['after']) && \is_string($options['after']) && $options['after'] !== '' ? $options['after'] : null;
-        $limit = max(0, (int) $input->getOption('limit'));
+        $limit = Numbers::positive($input, 'limit') ?? 0;
         $resumed = $after !== null;
         $nextCursor = null;
 
@@ -130,16 +135,7 @@ final class StatCommand extends Command
 
         if ($files === 0) {
             $io->success($scoped ? 'No files stored in the current scope.' : 'No files stored.');
-            $this->maybeJson($input, $output, $log, [
-                'scoped' => $scoped,
-                'groups' => new \stdClass(),
-                'total' => ['files' => 0, 'bytes' => 0],
-                'nextCursor' => null,
-            ] + ($scoped ? [] : [
-                'distinctObjects' => 0,
-                'sharedRows' => 0,
-                'sharedBytes' => 0,
-            ]));
+            $this->maybeJson($input, $output, $log, $scoped, [], 0, 0, $scoped ? null : [], 0, $windowed, null);
 
             return Command::SUCCESS;
         }
@@ -166,12 +162,7 @@ final class StatCommand extends Command
             // The logical half only: the physical figures a scoped walk
             // cannot know are simply absent from the object, the same
             // withholding the text mode prints a note about.
-            $this->maybeJson($input, $output, $log, [
-                'scoped' => true,
-                'groups' => $groups,
-                'total' => ['files' => $files, 'bytes' => $bytes],
-                'nextCursor' => $nextCursor,
-            ]);
+            $this->maybeJson($input, $output, $log, true, $groups, $files, $bytes, null, 0, $windowed, $nextCursor);
 
             return Command::SUCCESS;
         }
@@ -195,33 +186,50 @@ final class StatCommand extends Command
                 self::human($sharedBytes),
             ));
 
-        $this->maybeJson($input, $output, $log, [
-            'scoped' => $scoped,
-            'groups' => $groups,
-            'total' => ['files' => $files, 'bytes' => $bytes],
-            'distinctObjects' => \count($paths),
-            'sharedRows' => $files - \count($paths),
-            'sharedBytes' => $sharedBytes,
-            'windowed' => $windowed,
-            'nextCursor' => $nextCursor,
-        ]);
+        $this->maybeJson($input, $output, $log, false, $groups, $files, $bytes, $paths, $sharedBytes, $windowed, $nextCursor);
 
         return Command::SUCCESS;
     }
 
     /**
-     * @param array<string, mixed> $report
      * @param array<int, string> $log
+     * @param array<string, array{files: int, bytes: int}> $groups
+     * @param array<string, true>|null $paths Null when a scoped walk cannot know the physical figures.
      */
     private function maybeJson(
         InputInterface $input,
         OutputInterface $output,
         array $log,
-        array $report,
+        bool $scoped,
+        array $groups,
+        int $files,
+        int $bytes,
+        ?array $paths,
+        int $sharedBytes,
+        bool $windowed,
+        ?string $nextCursor,
     ): void {
-        if (Json::enabled($input)) {
-            Json::emit($output, $report + ['log' => $log]);
+        if (!Json::enabled($input)) {
+            return;
         }
+
+        Json::emit($output, [
+            'ok' => true,
+            'errors' => [],
+            'scoped' => $scoped,
+            'groups' => array_map(
+                static fn(string $name, array $group): array => ['group' => $name] + $group,
+                array_map(strval(...), array_keys($groups)),
+                array_values($groups),
+            ),
+            'total' => ['files' => $files, 'bytes' => $bytes],
+            'distinctObjects' => $paths === null ? null : \count($paths),
+            'sharedRows' => $paths === null ? null : $files - \count($paths),
+            'sharedBytes' => $paths === null ? null : $sharedBytes,
+            'windowed' => $windowed,
+            'nextCursor' => Json::cursor($nextCursor),
+            'log' => $log,
+        ]);
     }
 
     /**
