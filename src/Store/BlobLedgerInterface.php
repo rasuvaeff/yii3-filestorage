@@ -82,10 +82,18 @@ interface BlobLedgerInterface
      *
      * The file must already carry the store name and relative path of `$blob`.
      *
+     * A row with this file's id may exist and reference another blob:
+     * `filestorage:deduplicate` repoints rows this way. The row is updated, and
+     * the blob it left is scheduled in the same transaction when that was its
+     * last claim. Nothing else would ever schedule it.
+     *
+     * @param DateTimeImmutable $deleteAfter Grace period end for a blob this row pointed at before, if
+     *        that was its last reference. Readers may still hold its path.
+     *
      * @throws LedgerException When the reservation is unknown — never issued,
      *         or already swept for having expired — or does not match the file.
      */
-    public function commit(BlobReservation $reservation, File $file): void;
+    public function commit(BlobReservation $reservation, File $file, DateTimeImmutable $deleteAfter): void;
 
     /**
      * Drops an uncommitted reservation. Idempotent.

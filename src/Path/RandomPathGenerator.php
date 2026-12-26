@@ -7,7 +7,6 @@ namespace Rasuvaeff\Yii3Filestorage\Path;
 use InvalidArgumentException;
 use Override;
 use Rasuvaeff\Yii3Filestorage\Mime\ExtensionMap;
-use Rasuvaeff\Yii3Filestorage\Upload;
 
 /**
  * `<group>/<2 hex>/<2 hex>/<32 hex>/original.<ext>`, or `<prefix>/<group>/…`
@@ -47,7 +46,7 @@ final readonly class RandomPathGenerator implements PathGeneratorInterface
     }
 
     #[Override]
-    public function generate(string $groupName, Upload $upload, ?string $mediaType): string
+    public function generate(string $groupName, ?string $mediaType): string
     {
         $key = bin2hex(random_bytes(16));
         $fanOut = bin2hex(random_bytes(2));

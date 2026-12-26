@@ -81,6 +81,17 @@ final class Json
     }
 
     /**
+     * Where the next run starts, in the names of the options to pass: null
+     * when this run reached the end. One shape for every command.
+     *
+     * @return array{store: string|null, after: string}|null
+     */
+    public static function cursor(?string $after, ?string $store = null): ?array
+    {
+        return $after === null ? null : ['store' => $store, 'after' => $after];
+    }
+
+    /**
      * @param array<string, mixed> $report
      */
     public static function emit(OutputInterface $output, array $report): void

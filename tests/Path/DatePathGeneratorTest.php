@@ -9,7 +9,6 @@ use Rasuvaeff\Yii3Filestorage\Id\Uuid7IdGenerator;
 use Rasuvaeff\Yii3Filestorage\Path\DatePathGenerator;
 use Rasuvaeff\Yii3Filestorage\Store\StoredObjectId;
 use Rasuvaeff\Yii3Filestorage\Tests\Support\MovableClock;
-use Rasuvaeff\Yii3Filestorage\Upload;
 use Testo\Assert;
 use Testo\Codecov\Covers;
 use Testo\Lifecycle\BeforeTest;
@@ -19,22 +18,20 @@ use Testo\Test;
 #[Covers(DatePathGenerator::class)]
 final class DatePathGeneratorTest
 {
-    private Upload $upload;
     private MovableClock $clock;
     private DatePathGenerator $generator;
 
     #[BeforeTest]
     public function setUp(): void
     {
-        $factory = new Psr17Factory();
-        $this->upload = Upload::fromStream($factory->createStream('x'), 'thing.bin', $factory);
+        new Psr17Factory();
         $this->clock = new MovableClock('2026-08-06T12:00:00.000000+00:00');
         $this->generator = new DatePathGenerator($this->clock, new Uuid7IdGenerator($this->clock));
     }
 
     public function producesGroupYearMonthDayKeyDirectoryAndObject(): void
     {
-        $path = $this->generator->generate('reports', $this->upload, 'application/pdf');
+        $path = $this->generator->generate('reports', 'application/pdf');
 
         Assert::same(
             preg_match(
@@ -55,25 +52,25 @@ final class DatePathGeneratorTest
     {
         $this->clock->set(new \DateTimeImmutable('2030-01-09T23:59:59.000000+00:00'));
 
-        Assert::true(str_starts_with($this->generator->generate('g', $this->upload, null), 'g/2030/01/09/'));
+        Assert::true(str_starts_with($this->generator->generate('g', null), 'g/2030/01/09/'));
     }
 
     public function uniquenessComesFromTheIdNotTheDate(): void
     {
-        $first = $this->generator->generate('g', $this->upload, null);
-        $second = $this->generator->generate('g', $this->upload, null);
+        $first = $this->generator->generate('g', null);
+        $second = $this->generator->generate('g', null);
 
         Assert::true($first !== $second);
     }
 
     public function anUnknownMediaTypeBecomesAnInertBinObject(): void
     {
-        Assert::true(str_ends_with($this->generator->generate('g', $this->upload, null), '/original.bin'));
+        Assert::true(str_ends_with($this->generator->generate('g', null), '/original.bin'));
     }
 
     public function everyGeneratedPathIsAValidStoredObjectId(): void
     {
-        $path = $this->generator->generate('g', $this->upload, 'image/png');
+        $path = $this->generator->generate('g', 'image/png');
 
         Assert::same((new StoredObjectId($path))->relativePath, $path);
     }

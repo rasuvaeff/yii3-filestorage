@@ -25,7 +25,6 @@ use Rasuvaeff\Yii3Filestorage\Store\Layout\ObjectLayoutInterface;
 use Rasuvaeff\Yii3Filestorage\Store\Layout\ObjectSet;
 use Rasuvaeff\Yii3Filestorage\Store\StoredObjectId;
 use Rasuvaeff\Yii3Filestorage\Test\InMemoryStore;
-use Rasuvaeff\Yii3Filestorage\Upload;
 use Testo\Assert;
 use Testo\Codecov\Covers;
 use Testo\Data\DataProvider;
@@ -76,9 +75,9 @@ final class LayoutCompatibilityTest
     {
         $layout = new class implements ObjectLayoutInterface {
             #[Override]
-            public function derivativePath(File $file, DerivativeDescriptor $derivative): string
+            public function derivativePath(StoredObjectId $object, DerivativeDescriptor $derivative): string
             {
-                return $file->relativePath . '-' . $derivative->fileName();
+                return $object->relativePath . '-' . $derivative->fileName();
             }
 
             #[Override]
@@ -113,42 +112,37 @@ final class LayoutCompatibilityTest
     }
 
     /**
-     * One digest under two extensions is two keys of a flat generator. A
-     * layout whose deletion takes every `<base>.<anything>` removes the
+     * One digest under two extensions is two keys of a generator that puts the
+     * extension into the path. A layout whose deletion takes both removes the
      * second blob with the first — what `FlatSiblingLayout` did until 0.10.1.
      */
     public function aLayoutThatTakesTheSameDigestUnderAnotherExtensionIsAProblem(): void
     {
-        $layout = $this->broadFlatLayout();
-
-        $problem = LayoutCompatibility::contentKeysProblem(new FlatSha256KeyGenerator(), $layout);
+        $keys = $this->directoryPerDigest();
+        $layout = $this->bucketLayout();
 
         Assert::same(
-            $problem,
-            'Content-addressed key generator ' . FlatSha256KeyGenerator::class . ' and layout ' . $layout::class
-            . ' cannot share a store: deleting "probe/ab/cd/abcd' . str_repeat('0', 60) . '.jpg" would also remove "probe/ab/cd/abcd'
-            . str_repeat('0', 60) . '.bin", the same content stored under another extension',
+            LayoutCompatibility::contentKeysProblem($keys, $layout),
+            'Content-addressed key generator ' . $keys::class . ' and layout ' . $layout::class
+            . ' cannot share a store: deleting "probe/abcd' . str_repeat('0', 60) . '/blob.jpg" would also remove "probe/abcd'
+            . str_repeat('0', 60) . '/blob.bin", the same content stored under another extension',
         );
     }
 
     /**
      * The variant without an extension is probed even when the other one is
-     * skipped: here every extension becomes `jpg`, so `bin` gives the same
-     * key, and the bare name is what the broad set takes.
+     * skipped: here every extension becomes `jpg`, so `bin` gives the same key.
      */
     public function theBareNameIsProbedWhenAnotherExtensionGivesTheSameKey(): void
     {
         $keys = Understudy::for(ContentAddressedKeyGeneratorInterface::class);
         when(static fn(): string => $keys->generate(Arg::any(), Arg::any(), Arg::any()))->answers(
-            static fn(Invocation $call): string => (new FlatSha256KeyGenerator())->generate(
-                (string) $call->arg('scope'),
-                (string) $call->arg('sha256'),
-                $call->arg('extension') === null ? null : 'jpg',
-            ),
+            static fn(Invocation $call): string => $call->arg('scope') . '/' . $call->arg('sha256')
+                . ($call->arg('extension') === null ? '/blob' : '/blob.jpg'),
         );
 
-        Assert::string((string) LayoutCompatibility::contentKeysProblem($keys, $this->broadFlatLayout()))
-            ->contains('.jpg" would also remove "probe/ab/cd/abcd' . str_repeat('0', 60) . '", the same content');
+        Assert::string((string) LayoutCompatibility::contentKeysProblem($keys, $this->bucketLayout()))
+            ->contains('/blob.jpg" would also remove "probe/abcd' . str_repeat('0', 60) . '/blob", the same content');
     }
 
     /**
@@ -156,23 +150,26 @@ final class LayoutCompatibilityTest
      */
     public function theBareNameIsProbedWhenAnotherExtensionIsRefused(): void
     {
-        $keys = Understudy::delegate(ContentAddressedKeyGeneratorInterface::class, new FlatSha256KeyGenerator());
+        $keys = Understudy::delegate(ContentAddressedKeyGeneratorInterface::class, $this->directoryPerDigest());
         when(static fn(): string => $keys->generate(Arg::any(), Arg::any(), 'bin'))
             ->throws(new InvalidArgumentException('no bin here'));
 
-        Assert::string((string) LayoutCompatibility::contentKeysProblem($keys, $this->broadFlatLayout()))
-            ->contains('.jpg" would also remove "probe/ab/cd/abcd' . str_repeat('0', 60) . '", the same content');
+        Assert::string((string) LayoutCompatibility::contentKeysProblem($keys, $this->bucketLayout()))
+            ->contains('/blob.jpg" would also remove "probe/abcd' . str_repeat('0', 60) . '/blob", the same content');
     }
 
     /**
-     * One direction is enough: the set of the `jpg` is sound here, the set of
-     * the other variant takes the `jpg`.
+     * One direction is enough: the other variant's set takes the `jpg`, the
+     * set of the `jpg` is sound.
      */
     #[DataProvider('oneWayProvider')]
     public function aLayoutThatTakesTheOtherExtensionOneWayOnlyIsAProblem(bool $broadForJpg): void
     {
-        $broad = $this->broadFlatLayout();
-        $layout = Understudy::delegate(ObjectLayoutInterface::class, new FlatSiblingLayout());
+        $broad = $this->bucketLayout();
+        $layout = Understudy::delegate(ObjectLayoutInterface::class, $broad);
+        when(static fn(): string => $layout->derivativePath(Arg::any(), Arg::any()))->answers(
+            static fn(Invocation $call): string => $call->arg('object')->relativePath . '/thumb.webp',
+        );
         when(static fn(): ObjectSet => $layout->deletion(Arg::any()))->answers(
             static function (Invocation $call) use ($broad, $broadForJpg): ObjectSet {
                 $object = $call->arg('object');
@@ -180,11 +177,11 @@ final class LayoutCompatibilityTest
 
                 return str_ends_with($object->relativePath, '.jpg') === $broadForJpg
                     ? $broad->deletion($object)
-                    : (new FlatSiblingLayout())->deletion($object);
+                    : ObjectSet::tree($object);
             },
         );
 
-        Assert::string((string) LayoutCompatibility::contentKeysProblem(new FlatSha256KeyGenerator(), $layout))
+        Assert::string((string) LayoutCompatibility::contentKeysProblem($this->directoryPerDigest(), $layout))
             ->contains('the same content stored under another extension');
     }
 
@@ -207,7 +204,7 @@ final class LayoutCompatibilityTest
     {
         $layout = new class implements ObjectLayoutInterface {
             #[Override]
-            public function derivativePath(File $file, DerivativeDescriptor $derivative): string
+            public function derivativePath(StoredObjectId $object, DerivativeDescriptor $derivative): string
             {
                 return 'shared/' . $derivative->fileName();
             }
@@ -236,9 +233,9 @@ final class LayoutCompatibilityTest
     {
         $layout = new class implements ObjectLayoutInterface {
             #[Override]
-            public function derivativePath(File $file, DerivativeDescriptor $derivative): string
+            public function derivativePath(StoredObjectId $object, DerivativeDescriptor $derivative): string
             {
-                return 'previews/' . basename($file->relativePath) . '-' . $derivative->fileName();
+                return 'previews/' . basename($object->relativePath) . '-' . $derivative->fileName();
             }
 
             #[Override]
@@ -263,9 +260,9 @@ final class LayoutCompatibilityTest
     {
         $layout = new class implements ObjectLayoutInterface {
             #[Override]
-            public function derivativePath(File $file, DerivativeDescriptor $derivative): string
+            public function derivativePath(StoredObjectId $object, DerivativeDescriptor $derivative): string
             {
-                return $file->relativePath . '-' . $derivative->fileName();
+                return $object->relativePath . '-' . $derivative->fileName();
             }
 
             #[Override]
@@ -333,14 +330,13 @@ final class LayoutCompatibilityTest
         LayoutCompatibility::assertPaths(
             new RandomPathGenerator(),
             new InMemoryStore('blobs', new Psr17Factory()),
-            new Psr17Factory(),
         );
     }
 
     #[DataProvider('layoutProvider')]
     public function theRandomPathGeneratorFitsBothShippedLayouts(ObjectLayoutInterface $layout): void
     {
-        Assert::null(LayoutCompatibility::pathsProblem(new RandomPathGenerator(), $layout, new Psr17Factory()));
+        Assert::null(LayoutCompatibility::pathsProblem(new RandomPathGenerator(), $layout));
     }
 
     public static function layoutProvider(): iterable
@@ -353,7 +349,7 @@ final class LayoutCompatibilityTest
     {
         $paths = new class implements PathGeneratorInterface {
             #[Override]
-            public function generate(string $groupName, Upload $upload, ?string $mediaType): string
+            public function generate(string $groupName, ?string $mediaType): string
             {
                 return $groupName . '/' . bin2hex(random_bytes(8)) . '.jpg';
             }
@@ -361,21 +357,21 @@ final class LayoutCompatibilityTest
 
         Expect::exception(InvalidConfigException::class)->withMessageContaining('Store "memory": Path generator');
 
-        LayoutCompatibility::assertPaths($paths, new InMemoryStore('memory', new Psr17Factory()), new Psr17Factory());
+        LayoutCompatibility::assertPaths($paths, new InMemoryStore('memory', new Psr17Factory()));
     }
 
     public function aPathGeneratorRefusingTheProbeIsAProblem(): void
     {
         $paths = new class implements PathGeneratorInterface {
             #[Override]
-            public function generate(string $groupName, Upload $upload, ?string $mediaType): string
+            public function generate(string $groupName, ?string $mediaType): string
             {
                 throw new \InvalidArgumentException('no');
             }
         };
 
-        Assert::string((string) LayoutCompatibility::pathsProblem($paths, new DirectoryLayout(), new Psr17Factory()))
-            ->contains('Path generator ' . $paths::class . ' refused a probe upload: no');
+        Assert::string((string) LayoutCompatibility::pathsProblem($paths, new DirectoryLayout()))
+            ->contains('Path generator ' . $paths::class . ' refused a probe: no');
     }
 
     /**
@@ -388,14 +384,14 @@ final class LayoutCompatibilityTest
     {
         $paths = new class implements PathGeneratorInterface {
             #[Override]
-            public function generate(string $groupName, Upload $upload, ?string $mediaType): string
+            public function generate(string $groupName, ?string $mediaType): string
             {
                 return $groupName . '/' . bin2hex(random_bytes(1)) . '/' . bin2hex(random_bytes(16)) . '.jpg';
             }
         };
 
         for ($attempt = 0; $attempt < 20; ++$attempt) {
-            Assert::string((string) LayoutCompatibility::pathsProblem($paths, $this->bucketLayout(), new Psr17Factory()))
+            Assert::string((string) LayoutCompatibility::pathsProblem($paths, $this->bucketLayout()))
                 ->contains('another file\'s bytes');
         }
     }
@@ -406,36 +402,31 @@ final class LayoutCompatibilityTest
      */
     public function pathsThatNeverShareADirectoryAreStillProbed(): void
     {
-        Assert::null(LayoutCompatibility::pathsProblem(new RandomPathGenerator(), new DirectoryLayout(), new Psr17Factory()));
-        Assert::null(LayoutCompatibility::pathsProblem(new RandomPathGenerator(), $this->bucketLayout(), new Psr17Factory()));
+        Assert::null(LayoutCompatibility::pathsProblem(new RandomPathGenerator(), new DirectoryLayout()));
+        Assert::null(LayoutCompatibility::pathsProblem(new RandomPathGenerator(), $this->bucketLayout()));
     }
 
     /**
-     * The flat layout as it deleted until 0.10.1: every `<base>.<anything>`.
+     * A key directory per digest, with the extension in the file's name.
      */
-    private function broadFlatLayout(): ObjectLayoutInterface
+    private function directoryPerDigest(): ContentAddressedKeyGeneratorInterface
     {
-        $layout = Understudy::delegate(ObjectLayoutInterface::class, new FlatSiblingLayout());
-        when(static fn(): ObjectSet => $layout->deletion(Arg::any()))->answers(
-            static function (Invocation $call): ObjectSet {
-                $object = $call->arg('object');
-                \assert($object instanceof StoredObjectId);
-                $name = basename($object->relativePath);
-
-                return ObjectSet::siblings(\dirname($object->relativePath), strstr($name, '.', before_needle: true) ?: $name);
-            },
-        );
-
-        return $layout;
+        return new class implements ContentAddressedKeyGeneratorInterface {
+            #[Override]
+            public function generate(string $scope, string $sha256, ?string $extension = null): string
+            {
+                return $scope . '/' . $sha256 . '/blob' . ($extension === null ? '' : '.' . $extension);
+            }
+        };
     }
 
     private function bucketLayout(): ObjectLayoutInterface
     {
         return new class implements ObjectLayoutInterface {
             #[Override]
-            public function derivativePath(File $file, DerivativeDescriptor $derivative): string
+            public function derivativePath(StoredObjectId $object, DerivativeDescriptor $derivative): string
             {
-                return $file->directory() . '/' . $derivative->fileName();
+                return $object->directory() . '/' . $derivative->fileName();
             }
 
             #[Override]

@@ -6,7 +6,6 @@ namespace Rasuvaeff\Yii3Filestorage\Store\Layout;
 
 use InvalidArgumentException;
 use Override;
-use Rasuvaeff\Yii3Filestorage\File;
 use Rasuvaeff\Yii3Filestorage\Store\DerivativeDescriptor;
 use Rasuvaeff\Yii3Filestorage\Store\StoredObjectId;
 
@@ -36,9 +35,9 @@ final readonly class FlatSiblingLayout implements ObjectLayoutInterface
     private const string NAME_PATTERN = '/^([A-Za-z0-9_]+)(?:\.([A-Za-z0-9]+))?\z/';
 
     #[Override]
-    public function derivativePath(File $file, DerivativeDescriptor $derivative): string
+    public function derivativePath(StoredObjectId $object, DerivativeDescriptor $derivative): string
     {
-        [$directory, $base] = $this->split($file->relativePath);
+        [$directory, $base] = $this->split($object->relativePath);
 
         return ($directory === null ? '' : $directory . '/') . $base . '-' . $derivative->fileName();
     }

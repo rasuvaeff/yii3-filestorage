@@ -32,7 +32,7 @@ use Symfony\Component\Mime\MimeTypesInterface;
  * stored XSS on a computable path, and `original.pl` a CGI script on a
  * misconfigured server. Every scriptable type ({@see ActiveMediaTypes::scriptable()},
  * which includes any `+xml` type) maps to `bin`, and so does every type a table — whichever table — lists with an
- * extension from {@see self::INERT_EXTENSIONS}. Only new files are affected: an existing object keeps
+ * extension from {@see self::ACTIVE_EXTENSIONS}. Only new files are affected: an existing object keeps
  * the path stored in `File::$relativePath`. An override is the explicit way
  * back (`'image/svg+xml' => 'svg'` for SVG an application really serves
  * publicly).
@@ -50,7 +50,7 @@ final readonly class ExtensionMap
      * Extensions a browser renders as active content or a web server hands to
      * an interpreter. Never produced from the table; only an override can.
      */
-    public const array INERT_EXTENSIONS = [
+    private const array ACTIVE_EXTENSIONS = [
         'htm', 'html', 'shtml', 'xht', 'xhtml', 'mht', 'mhtml', 'hta',
         'svg', 'svgz', 'xml', 'xsl', 'xslt', 'mml', 'rss', 'atom',
         'js', 'mjs', 'cjs', 'swf',
@@ -115,7 +115,7 @@ final readonly class ExtensionMap
         // A type the table knows by *any* executable extension is executable:
         // `text/x-perl` is `pl` first and `al` later, and taking the later one
         // would still store a Perl script under a guessable name.
-        if (array_intersect($candidates, self::INERT_EXTENSIONS) !== []) {
+        if (array_intersect($candidates, self::ACTIVE_EXTENSIONS) !== []) {
             return self::FALLBACK_EXTENSION;
         }
 

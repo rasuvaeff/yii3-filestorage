@@ -123,7 +123,6 @@ return [
         ?FileScopeProviderInterface $scopes = null,
         ?ScopedFileResolverInterface $scopedFiles = null,
         ?ContentAddressedKeyGeneratorInterface $contentKeys = null,
-        ?StreamFactoryInterface $streams = null,
         ?ReferenceCheckerInterface $references = null,
     ): CheckCommand => new CheckCommand(
         stores: $stores,
@@ -148,7 +147,6 @@ return [
         // layout cannot delete one by one is an error (review 1.0 A1).
         contentKeys: $contentKeys,
         paths: $paths,
-        streams: $streams,
         references: $references,
     ),
 

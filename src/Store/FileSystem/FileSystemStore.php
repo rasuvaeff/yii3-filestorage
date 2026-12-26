@@ -228,7 +228,7 @@ final readonly class FileSystemStore implements
         ?string $mediaType = null,
         int $maxBytes = 0,
     ): StoreResult {
-        $relativePath = $pathGenerator->generate($groupName, $upload, $mediaType);
+        $relativePath = $pathGenerator->generate($groupName, $mediaType);
         $object = new StoredObjectId($relativePath);
         $this->assertOwned($object);
         $this->assertNotStagingName($object->relativePath);
@@ -273,8 +273,12 @@ final readonly class FileSystemStore implements
      * something outside this convention wrote the key: a hard error.
      */
     #[Override]
-    public function putIfAbsent(Upload $upload, StoredObjectId $object, int $maxBytes = 0): StoreResult
-    {
+    public function putIfAbsent(
+        Upload $upload,
+        StoredObjectId $object,
+        ?string $mediaType = null,
+        int $maxBytes = 0,
+    ): StoreResult {
         $this->assertOwned($object);
         $this->assertNotStagingName($object->relativePath);
         $target = $this->rootPath . '/' . $object->relativePath;
@@ -960,7 +964,7 @@ final readonly class FileSystemStore implements
     private function derivativePath(File $file, DerivativeDescriptor $derivative): string
     {
         try {
-            return $this->layout->derivativePath($file, $derivative);
+            return $this->layout->derivativePath(new StoredObjectId($file->relativePath), $derivative);
         } catch (InvalidArgumentException $e) {
             throw new StoreException($e->getMessage(), 0, $e);
         }

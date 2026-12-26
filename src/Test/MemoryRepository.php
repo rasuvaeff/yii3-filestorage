@@ -6,6 +6,7 @@ namespace Rasuvaeff\Yii3Filestorage\Test;
 
 use Override;
 use Rasuvaeff\Yii3Filestorage\File;
+use Rasuvaeff\Yii3Filestorage\Repository\BatchRepositoryInterface;
 use Rasuvaeff\Yii3Filestorage\Repository\MaintenanceRepositoryInterface;
 
 /**
@@ -18,7 +19,7 @@ use Rasuvaeff\Yii3Filestorage\Repository\MaintenanceRepositoryInterface;
  *
  * @api
  */
-final class MemoryRepository implements MaintenanceRepositoryInterface
+final class MemoryRepository implements MaintenanceRepositoryInterface, BatchRepositoryInterface
 {
     /** @var array<non-empty-string, File> */
     private array $files = [];
@@ -48,7 +49,20 @@ final class MemoryRepository implements MaintenanceRepositoryInterface
     }
 
     #[Override]
-    public function files(?string $afterId = null, int $limit = 1000): iterable
+    public function findMany(array $ids): array
+    {
+        $files = [];
+        foreach (array_unique($ids) as $id) {
+            if (isset($this->files[$id])) {
+                $files[] = $this->files[$id];
+            }
+        }
+
+        return $files;
+    }
+
+    #[Override]
+    public function files(?string $afterId = null, int $limit = 1000, ?array $groupNames = null): iterable
     {
         // Cast back to string: PHP turns a numeric-looking array key into an
         // int, so a repository holding ids like "42" would hand strcmp() an
@@ -62,6 +76,9 @@ final class MemoryRepository implements MaintenanceRepositoryInterface
         foreach ($ids as $id) {
             \assert($id !== '');
             if ($afterId !== null && strcmp($id, $afterId) <= 0) {
+                continue;
+            }
+            if ($groupNames !== null && !\in_array($this->files[$id]->groupName, $groupNames, strict: true)) {
                 continue;
             }
 

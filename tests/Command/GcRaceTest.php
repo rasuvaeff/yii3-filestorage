@@ -214,7 +214,7 @@ final class GcRaceTest
             createdAt: $this->clock->now(),
             contentHash: $hash,
         );
-        $ledger->commit($reservation, $file);
+        $ledger->commit($reservation, $file, new \DateTimeImmutable('2100-01-01T00:00:00+00:00'));
 
         return $file;
     }

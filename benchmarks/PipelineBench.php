@@ -142,7 +142,7 @@ final class PipelineBench
     )]
     public static function generatePath(): string
     {
-        return (new RandomPathGenerator())->generate('avatars', self::upload(), 'image/png');
+        return (new RandomPathGenerator())->generate('avatars', 'image/png');
     }
 
     public static function uniqidPath(): string

@@ -12,8 +12,10 @@ use Psr\Clock\ClockInterface;
 use Psr\Http\Message\StreamInterface;
 use Rasuvaeff\Yii3Filestorage\Exception\AddException;
 use Rasuvaeff\Yii3Filestorage\Exception\ContentTooLargeException;
+use Rasuvaeff\Yii3Filestorage\Exception\FileNotRemovedException;
 use Rasuvaeff\Yii3Filestorage\Exception\RemoveException;
 use Rasuvaeff\Yii3Filestorage\Exception\StoreException;
+use Rasuvaeff\Yii3Filestorage\Exception\UploadFailedException;
 use Rasuvaeff\Yii3Filestorage\Id\IdGeneratorInterface;
 use Rasuvaeff\Yii3Filestorage\Mime\MimeTypeDetectorInterface;
 use Rasuvaeff\Yii3Filestorage\Path\PathGeneratorInterface;
@@ -26,6 +28,7 @@ use Rasuvaeff\Yii3Filestorage\Store\BlobRecord;
 use Rasuvaeff\Yii3Filestorage\Store\StoreInterface;
 use Rasuvaeff\Yii3Filestorage\Store\StoreRegistry;
 use Rasuvaeff\Yii3Filestorage\Store\StoreUrlProviderInterface;
+use Rasuvaeff\Yii3Filestorage\Url\ProxyUrlAwareStorageInterface;
 use Rasuvaeff\Yii3Filestorage\Url\ProxyUrlGeneratorInterface;
 use Throwable;
 
@@ -40,7 +43,7 @@ use Throwable;
  *
  * @api
  */
-final readonly class Storage implements StorageInterface
+final readonly class Storage implements ProxyUrlAwareStorageInterface
 {
     private const string NAME_PATTERN = '/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}\z/';
     private const int CHUNK = 262_144;
@@ -105,6 +108,7 @@ final readonly class Storage implements StorageInterface
      * with no proxy route. Everything else — stores, repository, policies —
      * is shared with this instance.
      */
+    #[Override]
     public function withProxyUrls(?ProxyUrlGeneratorInterface $proxyUrls): self
     {
         return new self(
@@ -238,7 +242,7 @@ final readonly class Storage implements StorageInterface
         // rows may point at, and deleting it here would leave them with
         // nothing behind them.
         if ($this->ledger?->find(BlobId::create($file->storeName, $file->relativePath)) instanceof BlobRecord) {
-            throw new RemoveException(
+            throw new FileNotRemovedException(
                 "File \"{$id}\" shares its bytes with other files through the blob ledger. Remove it through the "
                 . 'deduplicating storage bound to ' . StorageInterface::class . ', which releases one reference; this '
                 . 'facade would delete the bytes of every file that shares them',
@@ -369,7 +373,7 @@ final readonly class Storage implements StorageInterface
                     break;
                 }
 
-                throw new StoreException('Could not hash upload: the stream returned no bytes before EOF');
+                throw new UploadFailedException('Could not hash upload: the stream returned no bytes before EOF');
             }
 
             $read += \strlen($chunk);

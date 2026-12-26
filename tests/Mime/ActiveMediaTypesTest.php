@@ -68,7 +68,10 @@ final class ActiveMediaTypesTest
 
     public function theDefaultIsTheScriptableTierPlusThePluginTier(): void
     {
-        Assert::same(ActiveMediaTypes::DEFAULT, [...ActiveMediaTypes::SCRIPTABLE, ...ActiveMediaTypes::PLUGIN]);
+        $plugins = array_values(array_diff((new ActiveMediaTypes())->types(), ActiveMediaTypes::scriptable()->types()));
+
+        Assert::same($plugins, ['application/pdf', 'application/x-shockwave-flash']);
+        Assert::same((new ActiveMediaTypes())->withoutPlugins()->types(), ActiveMediaTypes::scriptable()->types());
     }
 
     public function inertTypesAreNotActive(): void

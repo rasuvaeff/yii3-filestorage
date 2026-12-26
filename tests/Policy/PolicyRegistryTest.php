@@ -192,4 +192,25 @@ final class PolicyRegistryTest
 
         PolicyRegistry::fromArray(['g' => ['maxByte' => 10]]);
     }
+
+    public function theGroupsTheApplicationOwnsAreNamed(): void
+    {
+        $registry = PolicyRegistry::fromArray([
+            'avatars' => ['referencesOwnedBy' => 'application'],
+            'docs' => [],
+            '*' => [],
+        ]);
+
+        Assert::same($registry->applicationOwnedGroups(), ['avatars']);
+        Assert::same((new PolicyRegistry())->applicationOwnedGroups(), []);
+    }
+
+    /**
+     * The fallback covers groups nobody named, so no list can stand for them:
+     * a filter built from one would hide their rows from `filestorage:gc`.
+     */
+    public function anApplicationOwnedFallbackHasNoList(): void
+    {
+        Assert::null(PolicyRegistry::fromArray(['*' => ['referencesOwnedBy' => 'application']])->applicationOwnedGroups());
+    }
 }

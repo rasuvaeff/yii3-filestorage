@@ -40,7 +40,7 @@ Namespace `Rasuvaeff\Yii3Filestorage\`. Full API reference: `llms.txt`.
    `File::directory()`. **A key generator must fit the layout:** wherever a
    generator meets a store, call
    `Store\Layout\LayoutCompatibility::assertContentKeys($keys, $store)` /
-   `assertPaths($paths, $store, $streams)` — flat keys under `DirectoryLayout`
+   `assertPaths($paths, $store)` — flat keys under `DirectoryLayout`
    delete a whole fan-out bucket (`DirectoryLayout` now refuses names other than
    `original[.ext]`). `FlatSha256KeyGenerator(prefix: 'blobs')` gives
    `blobs/ab/cd/<sha>.<ext>` and ignores the scope (single-tenant only);

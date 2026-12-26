@@ -125,8 +125,7 @@ against the 0.8.4 code and must never be edited to follow a change.
 removes the original and every `<base>-*`, and **nothing else**: `<base>.<other>`
 is the same bytes stored as another blob with its own row, and until 0.10.1
 collecting one deleted the other for good — `ObjectSet::fileWithDerivatives()`
-is the set, the broad `ObjectSet::siblings()` must not come back into a
-deletion, and `LayoutCompatibility` probes one digest under two extensions) is
+is the set; one that takes `<base>.*` must not come back, and `LayoutCompatibility` probes one digest under two extensions) is
 chosen once per store, before it
 holds data; it refuses a file whose name is not `<base>[.<ext>]` with a base of
 `[A-Za-z0-9_]`, because a dash or dot in the base would make `foo-bar.jpg` a
@@ -250,7 +249,8 @@ asserting only one half lets the operands be swapped undetected.
   only a collector holding a lease deletes, only while both counters are still
   zero in the statement that claims it. `commit()` owns the joint file-row and
   reference transaction for the same reason — sequencing the two in the caller
-  makes one of them an orphan or a leak whenever the other fails.
+  makes one of them an orphan or a leak whenever the other fails. It also
+  schedules the blob a repointed row leaves: nothing else would.
 - **A signed download must not turn the tenant filter off.** The scope rides in
   the token (`SignedPayload::$scopeId`) and `ScopedFileResolverInterface` matches
   it as a second predicate. Disabling the filter is a cross-tenant read of every
@@ -307,6 +307,21 @@ asserting only one half lets the operands be swapped undetected.
 - **A null or false from a store's read method means "not there".** A store
   that cannot tell throws `StoreException`; answering null during an outage
   makes every file look deleted.
+- **One contract for the commands.** `Command\Numbers` reads every bound (zero is
+  refused: it meant "no limit" in one command and "one row" in the rest), and
+  every JSON report has `ok`, `errors`, `nextCursor` from `Json::cursor()` and
+  `log`, with all keys present in every mode
+  (`JsonOutputTest::everyReportHasTheSameEnvelopeInEveryMode`). Their
+  constructors are `@internal`: the name, options, exit codes and JSON are the API.
+- **An exception names one outcome.** `RemoveException`: row gone, object left.
+  `FileNotRemovedException`: nothing removed. `UploadFailedException`: the
+  client's side could not be read. `StoreException`: the store failed.
+- **The lists of active types and extensions are private.** They grow in any
+  release, and a public constant whose value changes is a BC break for roave.
+- **A listing asks `StoredObjectId::isValid()`** and passes over what is not a
+  path. Tightening the grammar must never let a foreign name end `gc`.
+- **`files()` with `[]` answers nothing.** `gc` passes null when the fallback
+  policy hands references over: `PolicyRegistry::applicationOwnedGroups()`.
 - **One quarantine per store.** An entry does not name its store, and every
   store sweeps what it lists by its own rows. `Store\SharedQuarantine` finds
   two local stores over one directory — a `PublicFileSystemStore` counts, by

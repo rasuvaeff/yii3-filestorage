@@ -16,7 +16,13 @@ final readonly class StoreResult
     /** @var non-empty-string */
     public string $relativePath;
 
-    /** @var non-empty-string|null */
+    /**
+     * The backend's own identifier of the object when it has one besides the
+     * path — a version id, a document id. Null when the path is all there is:
+     * never the path repeated.
+     *
+     * @var non-empty-string|null
+     */
     public ?string $externalId;
 
     /** @var int<0, max> */

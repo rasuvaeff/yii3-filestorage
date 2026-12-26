@@ -128,7 +128,7 @@ final readonly class PublicFileSystemStore implements
     public function publicDerivativeUrl(File $file, DerivativeDescriptor $derivative): string
     {
         try {
-            $path = $this->store->layout()->derivativePath($file, $derivative);
+            $path = $this->store->layout()->derivativePath(new StoredObjectId($file->relativePath), $derivative);
         } catch (InvalidArgumentException $e) {
             throw new StoreException($e->getMessage(), 0, $e);
         }
@@ -144,6 +144,7 @@ final readonly class PublicFileSystemStore implements
         File $file,
         DerivativeDescriptor $derivative,
         DateTimeImmutable $expiresAt,
+        DeliveryOptions $options,
     ): ?string {
         return null;
     }
@@ -166,9 +167,13 @@ final readonly class PublicFileSystemStore implements
     }
 
     #[Override]
-    public function putIfAbsent(Upload $upload, StoredObjectId $object, int $maxBytes = 0): StoreResult
-    {
-        return $this->store->putIfAbsent($upload, $object, $maxBytes);
+    public function putIfAbsent(
+        Upload $upload,
+        StoredObjectId $object,
+        ?string $mediaType = null,
+        int $maxBytes = 0,
+    ): StoreResult {
+        return $this->store->putIfAbsent($upload, $object, $mediaType, $maxBytes);
     }
 
     /**

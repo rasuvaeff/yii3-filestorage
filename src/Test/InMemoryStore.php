@@ -100,7 +100,7 @@ final class InMemoryStore implements MaintenanceStoreInterface
         ?string $mediaType = null,
         int $maxBytes = 0,
     ): StoreResult {
-        $object = new StoredObjectId($pathGenerator->generate($groupName, $upload, $mediaType));
+        $object = new StoredObjectId($pathGenerator->generate($groupName, $mediaType));
         if (isset($this->objects[$object->relativePath])) {
             throw new StoreException(
                 "Generated path \"{$object->relativePath}\" already exists in store \"{$this->name}\"",

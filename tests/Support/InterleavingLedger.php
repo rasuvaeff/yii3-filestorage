@@ -63,9 +63,9 @@ final class InterleavingLedger implements BlobLedgerInterface
     }
 
     #[Override]
-    public function commit(BlobReservation $reservation, File $file): void
+    public function commit(BlobReservation $reservation, File $file, DateTimeImmutable $deleteAfter): void
     {
-        $this->ledger->commit($reservation, $file);
+        $this->ledger->commit($reservation, $file, $deleteAfter);
     }
 
     #[Override]

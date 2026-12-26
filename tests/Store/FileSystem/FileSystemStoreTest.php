@@ -870,7 +870,7 @@ final class FileSystemStoreTest
     private function fixedPathGenerator(string $path): PathGeneratorInterface
     {
         $generator = Understudy::for(PathGeneratorInterface::class);
-        when(static fn(): string => $generator->generate(Arg::any(), Arg::any(), Arg::any()))->returns($path);
+        when(static fn(): string => $generator->generate(Arg::any(), Arg::any()))->returns($path);
 
         return $generator;
     }

@@ -13,10 +13,12 @@ use Rasuvaeff\Understudy\Invocation;
 use Rasuvaeff\Understudy\Understudy;
 use Rasuvaeff\Yii3Filestorage\Exception\AddException;
 use Rasuvaeff\Yii3Filestorage\Exception\ContentTooLargeException;
+use Rasuvaeff\Yii3Filestorage\Exception\FileNotRemovedException;
 use Rasuvaeff\Yii3Filestorage\Exception\InvalidConfigException;
 use Rasuvaeff\Yii3Filestorage\Exception\PolicyViolationException;
 use Rasuvaeff\Yii3Filestorage\Exception\RemoveException;
 use Rasuvaeff\Yii3Filestorage\Exception\StoreException;
+use Rasuvaeff\Yii3Filestorage\Exception\UploadFailedException;
 use Rasuvaeff\Yii3Filestorage\File;
 use Rasuvaeff\Yii3Filestorage\Id\IdGeneratorInterface;
 use Rasuvaeff\Yii3Filestorage\Id\Uuid7IdGenerator;
@@ -302,12 +304,12 @@ final class StorageTest
             createdAt: $this->clock->now(),
         );
         $blob = BlobId::create($first->storeName, $first->relativePath);
-        $ledger->commit($ledger->reserve($blob, hash('sha256', 'shared'), 6, $this->clock->now()->add(new DateInterval('PT1H'))), $second);
+        $ledger->commit($ledger->reserve($blob, hash('sha256', 'shared'), 6, $this->clock->now()->add(new DateInterval('PT1H'))), $second, new \DateTimeImmutable('2100-01-01T00:00:00+00:00'));
 
         try {
             $storage->remove($first->id);
             Assert::true(actual: false, message: 'remove() should have refused');
-        } catch (RemoveException $e) {
+        } catch (FileNotRemovedException $e) {
             Assert::same(
                 $e->getMessage(),
                 "File \"{$first->id}\" shares its bytes with other files through the blob ledger. Remove it through "
@@ -339,12 +341,12 @@ final class StorageTest
         $storage = $this->storage(ledger: $ledger);
         $file = $storage->add($this->upload('shared'));
         $blob = BlobId::create($file->storeName, $file->relativePath);
-        $ledger->commit($ledger->reserve($blob, hash('sha256', 'shared'), 6, $this->clock->now()->add(new DateInterval('PT1H'))), $file);
+        $ledger->commit($ledger->reserve($blob, hash('sha256', 'shared'), 6, $this->clock->now()->add(new DateInterval('PT1H'))), $file, new \DateTimeImmutable('2100-01-01T00:00:00+00:00'));
 
         try {
             $storage->withProxyUrls(null)->remove($file->id);
             Assert::true(actual: false, message: 'remove() should have refused');
-        } catch (RemoveException) {
+        } catch (FileNotRemovedException) {
             Assert::true($this->store->exists($file));
         }
     }
@@ -540,7 +542,7 @@ final class StorageTest
         try {
             $this->storage()->add($upload);
             Assert::true(actual: false, message: 'add() should have refused');
-        } catch (StoreException $e) {
+        } catch (UploadFailedException $e) {
             Assert::same($e->getMessage(), 'Could not sniff upload: the stream returned no bytes before EOF');
         }
 
@@ -553,7 +555,7 @@ final class StorageTest
         // past the sniff window, so that the stall is the hashing's to meet
         $upload = Upload::fromStream(StallingStream::after(str_repeat('a', 5_000), 4_096), 'thing.txt', $this->factory);
 
-        Expect::exception(StoreException::class)
+        Expect::exception(UploadFailedException::class)
             ->withMessageContaining('Could not hash upload: the stream returned no bytes before EOF');
 
         $storage->add($upload);

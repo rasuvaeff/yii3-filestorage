@@ -62,13 +62,13 @@ Core does NOT bind `StoreInterface` or `RepositoryInterface`. Install a backend
 ```php
 public function add(Upload $upload, ?string $groupName = null, ?string $storeName = null, ?string $description = null, array $metadata = []): File;
 public function find(string $id): ?File;
-public function remove(string $id): bool;   // plain Storage with a bound BlobLedgerInterface: RemoveException for a path the ledger knows (shared bytes)
+public function remove(string $id): bool;   // plain Storage with a bound BlobLedgerInterface: FileNotRemovedException for a path the ledger knows (shared bytes)
 public function exists(File $file): bool;
 public function url(File $file): ?string;                                        // raw permanent
 public function temporaryUrl(File $file, DateTimeImmutable $expiresAt): ?string; // presigned, DeliveryOptions applied
-// concrete Storage only (not the interface): a copy minting proxy URLs through another generator —
+// Url\ProxyUrlAwareStorageInterface (Storage and the family's decorators), not StorageInterface: a copy minting proxy URLs through another generator —
 // for links built outside the tenant's request: $storage->withProxyUrls($urls->forScope($tenantId))->urlFor($file)
-public function withProxyUrls(?ProxyUrlGeneratorInterface $proxyUrls): Storage;
+public function withProxyUrls(?ProxyUrlGeneratorInterface $proxyUrls): ProxyUrlAwareStorageInterface;
 public function urlFor(File $file, ?DateTimeImmutable $expiresAt = null): ?string; // policy-aware; use this
 public function stream(File $file): ?StreamInterface;
 public function content(File $file): ?string;                                    // capped
@@ -78,7 +78,8 @@ Implementation: `Storage` (`final readonly`). Throws `PolicyViolationException`
 (and `InvalidArgumentException` for bad metadata/group/caller fields) before
 touching the store, `UploadSizeException` when the group cap is crossed
 mid-copy, `AddException` for anything failing after the write,
-`RemoveException` when the object survives its row, `ContentTooLargeException`
+`UploadFailedException` when the upload cannot be read, `RemoveException` when the object survives
+its row, `FileNotRemovedException` when nothing was removed, `ContentTooLargeException`
 from `content()`.
 
 ```php
@@ -118,7 +119,7 @@ Public readonly properties: `id`, `storeName`, `externalId`, `groupName`,
 
 ```php
 Upload::fromUploadedFile(UploadedFileInterface $file, StreamFactoryInterface $f, int $maxSpoolBytes = 268435456): self;
-Upload::fromDataUrl(string $dataUrl, string $originalName, StreamFactoryInterface $f, ?string &$clientMediaTypeHint = null, int $maxSpoolBytes = 268435456): Upload  // RFC 2397: parameters skipped, type/base64 case-insensitive, hint lower-cased; cap on decoded bytes
+Upload::fromDataUrl(string $dataUrl, string $originalName, StreamFactoryInterface $f, int $maxSpoolBytes = 268435456): Upload  // RFC 2397: parameters skipped, type/base64 case-insensitive, hint lower-cased; cap on decoded bytes
 Upload::fromStream(StreamInterface $s, string $originalName, StreamFactoryInterface $f, int $maxSpoolBytes = 268435456, ?string $clientMediaTypeHint = null): self;
 Upload::fromPath(string $path, StreamFactoryInterface $f, ?string $originalName = null, int $maxSpoolBytes = 268435456): self;
 
@@ -159,17 +160,17 @@ Optional capabilities, all extending `StoreInterface`:
 |---|---|
 | `StoreUrlProviderInterface` | `publicUrl()`, `temporaryUrl(File, DateTimeImmutable, DeliveryOptions)` — both nullable |
 | `RangeReadableStoreInterface` | `streamRange(File, int $offset, int $length)` |
-| `ContentAddressableStoreInterface` | `putIfAbsent(Upload, StoredObjectId, int $maxBytes = 0)` — atomic, immutable |
+| `ContentAddressableStoreInterface` | `putIfAbsent(Upload, StoredObjectId, ?string $mediaType = null, int $maxBytes = 0)` — atomic, immutable |
 | `MaintenanceStoreInterface` | `objects(?string $afterPath, int $limit): iterable<StoredObject>`, `quarantine(ObjectSet, DateTimeImmutable $now): ?QuarantinedObject`, `restore(QuarantinedObject)` (put-if-absent per object), `purge(QuarantinedObject)`, `quarantined(?string $afterToken, int $limit)`, `quarantineProblem(): ?string` |
 | `DerivativeAwareStoreInterface` | `hasDerivative()`, `derivativeStream()`, `writeDerivative()` |
 
 A service contract, not a store capability: `Store\DerivativeResolverInterface` —
 `stream(File, presetName): ?StreamInterface` (lazy generation) and
-`descriptor(presetName): DerivativeDescriptor`. Implemented by `-images`'
+`descriptor(File, presetName): DerivativeDescriptor`. Implemented by `-images`'
 `Derivatives`, consumed by `-web` to serve variant tokens. `UnresolvableVariantException`
 = preset not configured (an HTTP caller maps it to 404); any other
 `FilestorageException` from it is a generation failure and should surface.
-| `DerivativeUrlProviderInterface` | `publicDerivativeUrl()`, `temporaryDerivativeUrl()` |
+| `DerivativeUrlProviderInterface` | `publicDerivativeUrl(File, DerivativeDescriptor)`, `temporaryDerivativeUrl(File, DerivativeDescriptor, DateTimeImmutable, DeliveryOptions)` |
 
 Implementations: `Store\FileSystem\FileSystemStore(name, rootPath, streamFactory,
 directoryMode = 0o775, ?string $quarantinePath = null, ?ObjectLayoutInterface $layout = null,
@@ -204,12 +205,11 @@ process's tokens sort in issue order), `$quarantinedAt` from it; `newToken(DateT
 `Layout\ObjectSet::tree(StoredObjectId)` /
 `::fileWithDerivatives(?string $dir, string $base, ?string $extension)` — what one deletion
 removes; `contains(string $path)`. The second is `base.<ext>` plus `base-*`: `base.<other>` is
-another file and is not a member. `::siblings(?string $dir, string $base)` (`base`, `base.*`,
-`base-*`) is broader than any one file; do not use it for a deletion.
+another file and is not a member.
 
 ```php
 interface ObjectLayoutInterface {
-    public function derivativePath(File $file, DerivativeDescriptor $d): string;
+    public function derivativePath(StoredObjectId $object, DerivativeDescriptor $d): string; // in the object's directory
     public function ownerOf(StoredObjectId $object): string;   // what a row is matched by in the orphan sweep
     public function deletion(StoredObjectId $object): ObjectSet;
 }
@@ -226,8 +226,8 @@ use Rasuvaeff\Yii3Filestorage\Store\Layout\LayoutCompatibility;
 
 LayoutCompatibility::contentKeysProblem(ContentAddressedKeyGeneratorInterface $keys, ObjectLayoutInterface $layout): ?string;
 LayoutCompatibility::assertContentKeys(ContentAddressedKeyGeneratorInterface $keys, StoreInterface $store): void; // InvalidConfigException
-LayoutCompatibility::pathsProblem(PathGeneratorInterface $paths, ObjectLayoutInterface $layout, StreamFactoryInterface $streams): ?string; // draws up to 4096 paths for two sharing a directory
-LayoutCompatibility::assertPaths(PathGeneratorInterface $paths, StoreInterface $store, StreamFactoryInterface $streams): void;
+LayoutCompatibility::pathsProblem(PathGeneratorInterface $paths, ObjectLayoutInterface $layout): ?string; // draws up to 4096 paths for two sharing a directory
+LayoutCompatibility::assertPaths(PathGeneratorInterface $paths, StoreInterface $store): void;
 // Does the generator keep the scope (tenant) in the key? One digest, two scopes; equal keys = problem.
 LayoutCompatibility::tenantProblem(ContentAddressedKeyGeneratorInterface $keys, string $firstScope = 'tenant-a', string $secondScope = 'tenant-b'): ?string; // equal scopes: InvalidArgumentException
 LayoutCompatibility::assertTenantKept(ContentAddressedKeyGeneratorInterface $keys, string $firstScope = 'tenant-a', string $secondScope = 'tenant-b'): void; // InvalidConfigException
@@ -256,10 +256,14 @@ interface RepositoryInterface {
 }
 
 interface MaintenanceRepositoryInterface extends RepositoryInterface {
-    public function files(?string $afterId = null, int $limit = 1000): iterable;
+    public function files(?string $afterId = null, int $limit = 1000, ?array $groupNames = null): iterable; // null = every group, [] = none
     public function updateContentHash(string $id, string $contentHash): bool;
     /** Paths of this store's rows whose File::directory() is one of $directories. */
     public function referencedPaths(string $storeName, array $directories): array;
+}
+
+interface BatchRepositoryInterface extends RepositoryInterface { // optional: check with instanceof
+    public function findMany(array $ids): array; // list<File>, no particular order, absent ids left out
 }
 ```
 
@@ -287,7 +291,7 @@ memory by `Test\MemoryBlobLedger`. Base `Storage` never touches it.
 ```php
 interface BlobLedgerInterface {
     public function reserve(BlobId $b, string $sha256, int $size, DateTimeImmutable $expiresAt): BlobReservation;
-    public function commit(BlobReservation $r, File $file): void;   // ONE transaction: file row + reference
+    public function commit(BlobReservation $r, File $file, DateTimeImmutable $deleteAfter): void; // ONE transaction: file row + reference; a repointed row schedules the blob it left
     public function release(BlobReservation $r, DateTimeImmutable $deleteAfter): void;
     public function releaseFile(string $fileId, DateTimeImmutable $deleteAfter): bool;
     public function find(BlobId $b): ?BlobRecord;
@@ -317,7 +321,7 @@ content, reservation or file disagrees with the ledger.
 
 ```php
 interface PathGeneratorInterface {
-    public function generate(string $groupName, Upload $upload, ?string $mediaType): string;
+    public function generate(string $groupName, ?string $mediaType): string; // no Upload: its name and type are the client's
 }
 ```
 
@@ -335,11 +339,13 @@ the extension comes from the detected media type.
 
 ```php
 interface MimeTypeDetectorInterface { public function detect(Upload $upload): ?string; }
-new FinfoMimeTypeDetector(int $sniffBytes = 4096);   // minimum 512; an empty read before EOF inside the window → StoreException
+new FinfoMimeTypeDetector(int $sniffBytes = 4096);   // minimum 512; an empty read before EOF inside the window → UploadFailedException
 new ExtensionMap(array $overrides = [], ?MimeTypesInterface $mimeTypes = null);
-$map->extensionFor(?string $mediaType): string;      // 'bin' when unknown, scriptable (any +xml too), or executable (ExtensionMap::INERT_EXTENSIONS); overrides win, keys any case
+$map->extensionFor(?string $mediaType): string;      // 'bin' when unknown, scriptable (any +xml too), or executable ; overrides win, keys any case
 
-new ActiveMediaTypes(array $types = ActiveMediaTypes::DEFAULT);   // SCRIPTABLE + PLUGIN (pdf, flash)
+new ActiveMediaTypes(?array $types = null);        // null = the default list, scriptable + plugin (pdf, flash); it grows in any release
+$active->types(): list<string>;
+WellFormedMediaType::of(?string $mediaType): ?string; // the type trimmed, or null when it is not one (RFC 9110); DeliveryOptions applies it, a store applies it to object metadata
 ActiveMediaTypes::withExtra(array $types): self;  ActiveMediaTypes::scriptable(): self;
 ActiveMediaTypes::fromConfig(array $config): self; // ['extra' => [...], 'allowInline' => [plugin types only]] — what core DI binds
 $active->withoutPlugins(): self;                   // what check refuses on public URLs
@@ -425,7 +431,7 @@ read-only PSR-7 window for `206` responses, no buffering.
 ### Exceptions
 
 All implement `Exception\FilestorageException`:
-`AddException`, `RemoveException`, `StoreException`, `ContentTooLargeException`,
+`AddException`, `RemoveException` (row gone, object left), `FileNotRemovedException` (nothing removed), `StoreException`, `ContentTooLargeException`,
 `UploadTooLargeException`, `UploadFailedException`, `PolicyViolationException` (size → `UploadSizeException`, media type → `UnsupportedMediaTypeException`, both subclasses),
 `SizeLimitExceededException` (interface; `UploadSizeException` + `UploadTooLargeException` — catch it for every "too large"),
 `InvalidConfigException`, `LedgerException`, `BlobBusyException`.
@@ -449,10 +455,10 @@ No clock double ships here. Everything takes a PSR-20 clock; use
 |---|---|---|
 | `Command\CheckCommand` | `filestorage:check` | Wiring, per-store layout and capabilities, tenancy, per-group rules. Non-zero on an unsafe delivery combination (the configured active list minus the plugin tier), on a bound `FileScopeProviderInterface` with no `ScopedFileResolverInterface`, or on a path generator its store's layout cannot delete one by one (`LayoutCompatibility`). A content-key generator the layout cannot delete one by one is a warning on every store (unbound = `Sha256KeyGenerator`; `-db`'s factory refuses the pair it builds). Treats every group as reachable through a store whose `isPubliclyReadable()` is true (capability `public`). Warns: `PublicFileSystemStore` without `ownedPrefixes` or `webRoot`; content-key generator ignoring the tenant (`LayoutCompatibility::tenantProblem()`) while a scope provider is bound; application-owned group with no `ReferenceCheckerInterface` |
 | `Command\StatCommand` | `filestorage:stat` | Counts and sizes by group, plus what sharing saved. Physical figures withheld under tenancy. `--limit`/`--after`, JSON `nextCursor`, `windowed` (sharing counted within the window only) |
-| `Command\VerifyCommand` | `filestorage:verify` | Rows whose object is missing. `--deep` re-reads and compares the hash: `corrupt` (wrong bytes or length), `unreadable` (read stopped before EOF; JSON `unreadable`). Non-zero on any finding |
-| `Command\BackfillHashCommand` | `filestorage:backfill-hash` | Fills `contentHash` on rows written before hashing was on; never from a read cut short or of the wrong length |
+| `Command\VerifyCommand` | `filestorage:verify` | Rows whose object is missing. `--deep` re-reads and compares the hash: `corrupt` (wrong bytes or length), `unreadable` (read stopped before EOF, or the store could not answer). Non-zero on any finding |
+| `Command\BackfillHashCommand` | `filestorage:backfill-hash` | Fills `contentHash` on rows written before hashing was on; never from a read cut short or of the wrong length. Non-zero when a row could not be read |
 | `Command\GcCommand` | `filestorage:gc` | Collects unreferenced blobs; `--orphans` also sweeps objects no row points at |
-`--format=json` on check/stat/verify/gc: stdout = one JSON object (stable keys; human output inside `log`)
+`--format=json` on check/stat/verify/gc: stdout = one JSON object: `ok`, `errors`, `nextCursor` (`{store, after}` or null at the end), `log`, plus the command's own keys, all present in every mode
 | `Command\ImportCommand` | `filestorage:import <dir>` | Walks a tree, `add()`s every file, records completions in a manifest and skips them next time |
 
 Rules:
@@ -463,7 +469,7 @@ Rules:
    and print where they stopped. Resume with `--after=<that id>`. `import`
    resumes through its manifest; `gc` takes `--limit` as a budget for the pass,
    and `gc --orphans --store=<name> --after=<path>` resumes a sweep (`--max-scan`
-   bounds objects examined; JSON `nextCursor: {store, after}`).
+   bounds objects examined). Bounds are positive whole numbers; 0 is refused.
 3. They need `MaintenanceRepositoryInterface` (from `-db`). The commands are
    always registered; without it running one is a container error naming that
    interface.
@@ -518,7 +524,7 @@ Rules:
    maintenance entry point with the scope provider unbound if tenancy is on.
 8. **`import` needs its manifest to be re-runnable.** `add()` has no natural
    key, so without the JSON Lines manifest (`--manifest`, default
-   `build/filestorage-import.jsonl`) a second run writes a second row *and* a
+   `runtime/filestorage-import.jsonl`) a second run writes a second row *and* a
    second object per file. Entries match on `source`, the absolute path, so one
    manifest covers several roots without cross-root collisions. It is flushed per completed file, so a killed run
    resumes; a policy-rejected file is not recorded, so widening the policy and
@@ -565,5 +571,5 @@ StorageInterface::class => static fn (Storage $inner, Quotas $quotas): StorageIn
 
 `GroupFiles(MaintenanceRepositoryInterface $repository, string $groupName, ?string $metadataKey = null)` —
 the group-filtered walk: `(new GroupFiles($repo, 'avatars'))()` yields `File`.
-O(all rows) — right for a backfill/audit, wrong for a request; a native WHERE
-belongs to the backend. `metadataKey` filters on presence, not value.
+The repository filters by group. Every row of the group is read — right for a
+backfill/audit, wrong for a request. `metadataKey` filters on presence, not value.

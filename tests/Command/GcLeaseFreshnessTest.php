@@ -172,6 +172,7 @@ final class GcLeaseFreshnessTest
         $this->ledger->commit(
             $this->ledger->reserve($blob, hash('sha256', $contents), $file->size, $this->clock->now()->modify('+10 minutes')),
             $file,
+            new \DateTimeImmutable('2100-01-01T00:00:00+00:00'),
         );
         $this->ledger->releaseFile('a', $this->clock->now());
 

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Rasuvaeff\Yii3Filestorage\Store\FileSystem;
 
 use Closure;
+use Rasuvaeff\Yii3Filestorage\Store\StoredObjectId;
 
 /**
  * Stable, resumable, depth-first walk, ordered so that a `strcmp()` cursor
@@ -94,7 +95,7 @@ final readonly class InventoryWalk
 
             if ($isDirectory) {
                 yield from $this->paths($path, $relative, $after);
-            } else {
+            } elseif (StoredObjectId::isValid($relative)) {
                 yield $relative;
             }
         }

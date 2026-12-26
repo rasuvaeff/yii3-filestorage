@@ -6,7 +6,7 @@ namespace Rasuvaeff\Yii3Filestorage\Tests\Mime;
 
 use InvalidArgumentException;
 use Nyholm\Psr7\Factory\Psr17Factory;
-use Rasuvaeff\Yii3Filestorage\Exception\StoreException;
+use Rasuvaeff\Yii3Filestorage\Exception\UploadFailedException;
 use Rasuvaeff\Yii3Filestorage\Mime\FinfoMimeTypeDetector;
 use Rasuvaeff\Yii3Filestorage\Tests\Support\ShortReadingStream;
 use Rasuvaeff\Yii3Filestorage\Tests\Support\StallingStream;
@@ -140,7 +140,7 @@ final class FinfoMimeTypeDetectorTest
         try {
             (new FinfoMimeTypeDetector())->detect($upload);
             Assert::true(actual: false, message: 'detect() should have refused');
-        } catch (StoreException $e) {
+        } catch (UploadFailedException $e) {
             Assert::same($e->getMessage(), 'Could not sniff upload: the stream returned no bytes before EOF');
         }
 
@@ -151,7 +151,7 @@ final class FinfoMimeTypeDetectorTest
     {
         $upload = Upload::fromStream(StallingStream::midStream('hello'), 'thing.txt', $this->factory);
 
-        Expect::exception(StoreException::class)
+        Expect::exception(UploadFailedException::class)
             ->withMessageContaining('Could not sniff upload: the stream returned no bytes before EOF');
 
         (new FinfoMimeTypeDetector())->detect($upload);

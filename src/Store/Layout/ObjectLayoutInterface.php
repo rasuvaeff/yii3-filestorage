@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Rasuvaeff\Yii3Filestorage\Store\Layout;
 
 use InvalidArgumentException;
-use Rasuvaeff\Yii3Filestorage\File;
 use Rasuvaeff\Yii3Filestorage\Store\DerivativeDescriptor;
 use Rasuvaeff\Yii3Filestorage\Store\StoredObjectId;
 
@@ -23,11 +22,19 @@ use Rasuvaeff\Yii3Filestorage\Store\StoredObjectId;
 interface ObjectLayoutInterface
 {
     /**
+     * Where a derivative of the object at `$object` lives. It depends on the
+     * object's path and nothing else: files sharing deduplicated bytes share
+     * the derivatives too.
+     *
+     * A derivative lives in the directory of its object. The orphan sweep
+     * looks a page's owners up by the directories of its objects, so one kept
+     * elsewhere would be taken for an orphan.
+     *
      * @return non-empty-string
      *
-     * @throws InvalidArgumentException When the file's path does not fit this layout.
+     * @throws InvalidArgumentException When the path does not fit this layout.
      */
-    public function derivativePath(File $file, DerivativeDescriptor $derivative): string;
+    public function derivativePath(StoredObjectId $object, DerivativeDescriptor $derivative): string;
 
     /**
      * The owner key of any object in the store: an object and a file row with

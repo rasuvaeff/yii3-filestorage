@@ -8,19 +8,14 @@ use Generator;
 use Rasuvaeff\Yii3Filestorage\Repository\MaintenanceRepositoryInterface;
 
 /**
- * The files of one group — the query `MaintenanceRepositoryInterface::files()`
- * cannot express.
+ * Every file of one group, page by page, optionally only those whose metadata
+ * carries a key.
  *
  * "Re-point the avatar group", "audit what the old policy accepted", "list
- * everything a tenant's gallery holds" all start from the same iteration, and
- * before this class the only one available was the maintenance walk: unfiltered,
- * positioned as an operator's tool. This is the same walk with a group (and
- * optionally a metadata key) applied.
- *
- * Honest about the cost: it pages the ledger and keeps the group's rows, so
- * it is O(all rows) — right for a backfill or an audit, wrong for a request.
- * A backend that can filter natively (`-db`) should implement the same shape
- * as a WHERE; this class is also the contract that method would satisfy.
+ * everything a tenant's gallery holds" all start from this iteration. The
+ * repository filters by group; the metadata key is filtered here, so with one
+ * the cost is every row of the group. Right for a backfill or an audit, wrong
+ * for a request.
  *
  * @api
  */
@@ -29,6 +24,7 @@ final readonly class GroupFiles
     private const int PAGE = 500;
 
     /**
+     * @param non-empty-string $groupName
      * @param non-empty-string|null $metadataKey When set, only files whose
      *        metadata carries this key are yielded — the dimensions decorator
      *        writes `width`/`height`, and "every image we know the size of"
@@ -48,7 +44,7 @@ final readonly class GroupFiles
         $after = null;
         while (true) {
             $page = [];
-            foreach ($this->repository->files($after, self::PAGE) as $file) {
+            foreach ($this->repository->files($after, self::PAGE, [$this->groupName]) as $file) {
                 $page[] = $file;
             }
 
@@ -58,9 +54,6 @@ final readonly class GroupFiles
 
             foreach ($page as $file) {
                 $after = $file->id;
-                if ($file->groupName !== $this->groupName) {
-                    continue;
-                }
 
                 if ($this->metadataKey !== null && !\array_key_exists($this->metadataKey, $file->metadata)) {
                     continue;

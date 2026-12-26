@@ -10,6 +10,7 @@ use Rasuvaeff\Understudy\Arg;
 use Rasuvaeff\Understudy\Understudy;
 use Rasuvaeff\Yii3Filestorage\Command\BackfillHashCommand;
 use Rasuvaeff\Yii3Filestorage\Command\GcCommand;
+use Rasuvaeff\Yii3Filestorage\Command\Numbers;
 use Rasuvaeff\Yii3Filestorage\Command\StatCommand;
 use Rasuvaeff\Yii3Filestorage\Command\VerifyCommand;
 use Rasuvaeff\Yii3Filestorage\Exception\StoreException;
@@ -29,10 +30,12 @@ use Rasuvaeff\Yii3Filestorage\Test\MemoryRepository;
 use Rasuvaeff\Yii3Filestorage\Tests\Support\StallingStream;
 use Rasuvaeff\Yii3Filestorage\Upload;
 use Symfony\Component\Console\Command\Command;
+use Symfony\Component\Console\Exception\InvalidOptionException;
 use Symfony\Component\Console\Tester\CommandTester;
 use Testo\Assert;
 use Testo\Codecov\Covers;
 use Testo\Data\DataProvider;
+use Testo\Expect;
 use Testo\Lifecycle\BeforeTest;
 use Testo\Test;
 use Yiisoft\Test\Support\Clock\StaticClock;
@@ -40,6 +43,7 @@ use Yiisoft\Test\Support\Clock\StaticClock;
 use function Rasuvaeff\Understudy\when;
 
 #[Test]
+#[Covers(Numbers::class)]
 #[Covers(GcCommand::class)]
 #[Covers(VerifyCommand::class)]
 #[Covers(BackfillHashCommand::class)]
@@ -161,6 +165,7 @@ final class OperationsCommandsTest
         $this->ledger->commit(
             $this->ledger->reserve($blob, $this->hash(), 5, $this->at('00:10')),
             $file,
+            new \DateTimeImmutable('2100-01-01T00:00:00+00:00'),
         );
         $this->ledger->releaseFile('a', $this->at('00:00'));
 
@@ -187,6 +192,7 @@ final class OperationsCommandsTest
         $this->ledger->commit(
             $this->ledger->reserve($blob, $this->hash(), 5, $this->at('00:10')),
             $file,
+            new \DateTimeImmutable('2100-01-01T00:00:00+00:00'),
         );
         $this->ledger->releaseFile('a', $this->at('00:00'));
         $command = new GcCommand($this->registry(), $this->repository, $this->clock(), $this->ledger);
@@ -260,7 +266,7 @@ final class OperationsCommandsTest
     {
         $file = $this->storeFile('a');
         $blob = BlobId::create('memory', $file->relativePath);
-        $this->ledger->commit($this->ledger->reserve($blob, $this->hash(), 5, $this->at('00:10')), $file);
+        $this->ledger->commit($this->ledger->reserve($blob, $this->hash(), 5, $this->at('00:10')), $file, new \DateTimeImmutable('2100-01-01T00:00:00+00:00'));
 
         $this->run(
             new GcCommand($this->registry(), $this->repository, $this->clock(), $this->ledger),
@@ -623,20 +629,47 @@ final class OperationsCommandsTest
     }
 
     /**
-     * A nonsense limit floors at one rather than at zero. A `--limit=0` that
-     * silently did nothing would look exactly like "there was nothing to do".
+     * `0` meant "no limit" in one command and "one row" in the others, and a
+     * mistyped number became one row under `--apply`. Every command refuses
+     * both now.
      */
-    public function anImpossibleLimitStillDoesOneThing(): void
+    #[DataProvider('unusableNumberProvider')]
+    public function aBoundThatIsNotAPositiveNumberIsRefused(string $command, string $option, string $value): void
     {
         $this->storeFile('a');
         $this->repository->clear();
 
-        $display = $this->run(
-            new GcCommand($this->registry(), $this->repository, $this->clock()),
-            ['--orphans' => true, '--apply' => true, '--limit' => '0'],
-        )->getDisplay();
+        Expect::exception(InvalidOptionException::class)
+            ->withMessage("--{$option} must be a positive whole number, got \"{$value}\"");
 
-        Assert::string($display)->contains('found 1 orphaned object.');
+        $this->run(match ($command) {
+            'gc' => new GcCommand($this->registry(), $this->repository, $this->clock()),
+            'verify' => new VerifyCommand($this->registry(), $this->repository),
+            'backfill' => new BackfillHashCommand($this->registry(), $this->repository),
+            'stat' => new StatCommand($this->repository),
+        }, ["--{$option}" => $value]);
+    }
+
+    public static function unusableNumberProvider(): iterable
+    {
+        foreach (['gc', 'verify', 'backfill', 'stat'] as $command) {
+            yield "{$command}: zero" => [$command, 'limit', '0'];
+            yield "{$command}: a word" => [$command, 'limit', 'all'];
+        }
+        yield 'negative' => ['gc', 'limit', '-1'];
+        yield 'a fraction' => ['gc', 'limit', '1.5'];
+        yield 'a trailing line break' => ['gc', 'limit', "1\n"];
+        yield 'the scan bound' => ['gc', 'max-scan', '0'];
+    }
+
+    public function aLimitOfOneIsTheSmallest(): void
+    {
+        $this->storeFile('a');
+        $this->storeFile('b');
+
+        $display = $this->run(new VerifyCommand($this->registry(), $this->repository), ['--limit' => '1'])->getDisplay();
+
+        Assert::string($display)->contains('Checked 1 row.');
     }
 
     public function gcNamesTheStoreItIsWalking(): void
@@ -826,7 +859,7 @@ final class OperationsCommandsTest
             ['--apply' => true],
         );
 
-        Assert::same($tester->getStatusCode(), Command::SUCCESS);
+        Assert::same($tester->getStatusCode(), Command::FAILURE, 'a row left without a hash is work left undone');
         Assert::string($tester->getDisplay())->contains('unreadable: orphaned-store');
     }
 
@@ -867,6 +900,7 @@ final class OperationsCommandsTest
         $this->ledger->commit(
             $this->ledger->reserve($blob, $this->hash(), 5, $this->at('00:10')),
             $file,
+            new \DateTimeImmutable('2100-01-01T00:00:00+00:00'),
         );
         $this->ledger->releaseFile('a', $this->at('00:00'));
 
@@ -1043,16 +1077,6 @@ final class OperationsCommandsTest
             $this->run(new VerifyCommand($this->registry(), $this->repository), ['--deep' => true])->getStatusCode(),
             Command::SUCCESS,
         );
-    }
-
-    public function anImpossibleVerifyLimitStillChecksOneRow(): void
-    {
-        $this->storeFile('a');
-
-        $display = $this->run(new VerifyCommand($this->registry(), $this->repository), ['--limit' => '0'])
-            ->getDisplay();
-
-        Assert::string($display)->contains('Checked 1 row.');
     }
 
     /**
@@ -1318,15 +1342,6 @@ final class OperationsCommandsTest
         )->notContains('Dry run');
     }
 
-    public function anImpossibleBackfillLimitStillHashesOneRow(): void
-    {
-        $this->storeFile('a');
-
-        $this->run(new BackfillHashCommand($this->registry(), $this->repository), ['--apply' => true, '--limit' => '0']);
-
-        Assert::same($this->repository->find('a')?->contentHash, $this->hash());
-    }
-
     /**
      * A row that already has a hash is stepped over, not stopped at. Breaking
      * out would make the command useless on any table whose first row was
@@ -1411,7 +1426,7 @@ final class OperationsCommandsTest
         $first = $this->run(new StatCommand($this->repository), ['--limit' => '2', '--format' => 'json']);
         $decoded = json_decode($first->getDisplay(), associative: true, flags: \JSON_THROW_ON_ERROR);
         Assert::same($decoded['total']['files'], 2);
-        Assert::same($decoded['nextCursor'], 'b');
+        Assert::same($decoded['nextCursor'], ['store' => null, 'after' => 'b']);
 
         $text = $this->run(new StatCommand($this->repository), ['--limit' => '2']);
         Assert::string($text->getDisplay())->contains('Stopped at --limit. Resume with --after=b');
@@ -1476,7 +1491,7 @@ final class OperationsCommandsTest
         $decoded = json_decode($tester->getDisplay(), associative: true, flags: \JSON_THROW_ON_ERROR);
 
         Assert::same($decoded['total']['files'], 1);
-        Assert::same($decoded['nextCursor'], 'f0');
+        Assert::same($decoded['nextCursor'], ['store' => null, 'after' => 'f0']);
     }
 
     public function statGroupsAndTotals(): void
@@ -1767,6 +1782,7 @@ final class OperationsCommandsTest
         $this->ledger->commit(
             $this->ledger->reserve($blob, hash('sha256', $contents), $file->size, $this->at('00:10')),
             $file,
+            new \DateTimeImmutable('2100-01-01T00:00:00+00:00'),
         );
         $this->ledger->releaseFile($id, $this->at('00:00'));
 

@@ -4,17 +4,13 @@ declare(strict_types=1);
 
 namespace Rasuvaeff\Yii3Filestorage\Store\Layout;
 
-use DateTimeImmutable;
 use InvalidArgumentException;
-use Psr\Http\Message\StreamFactoryInterface;
 use Rasuvaeff\Yii3Filestorage\Exception\InvalidConfigException;
-use Rasuvaeff\Yii3Filestorage\File;
 use Rasuvaeff\Yii3Filestorage\Path\ContentAddressedKeyGeneratorInterface;
 use Rasuvaeff\Yii3Filestorage\Path\PathGeneratorInterface;
 use Rasuvaeff\Yii3Filestorage\Store\DerivativeDescriptor;
 use Rasuvaeff\Yii3Filestorage\Store\StoredObjectId;
 use Rasuvaeff\Yii3Filestorage\Store\StoreInterface;
-use Rasuvaeff\Yii3Filestorage\Upload;
 
 /**
  * Whether the keys a generator produces can live in a store with a given
@@ -133,17 +129,13 @@ final class LayoutCompatibility
     /**
      * @return non-empty-string|null Why the pair cannot share a store, or null.
      */
-    public static function pathsProblem(
-        PathGeneratorInterface $paths,
-        ObjectLayoutInterface $layout,
-        StreamFactoryInterface $streams,
-    ): ?string {
+    public static function pathsProblem(PathGeneratorInterface $paths, ObjectLayoutInterface $layout): ?string
+    {
         $source = 'Path generator ' . $paths::class;
-        $upload = Upload::fromStream($streams->createStream(''), 'probe.' . self::PROBE_EXTENSION, $streams);
 
         try {
-            $first = $paths->generate(self::PROBE_SCOPE, $upload, self::PROBE_MEDIA_TYPE);
-            $second = $paths->generate(self::PROBE_SCOPE, $upload, self::PROBE_MEDIA_TYPE);
+            $first = $paths->generate(self::PROBE_SCOPE, self::PROBE_MEDIA_TYPE);
+            $second = $paths->generate(self::PROBE_SCOPE, self::PROBE_MEDIA_TYPE);
 
             // Two random paths rarely land in one fan-out directory, and a
             // pair in different directories cannot show a layout deleting a
@@ -152,7 +144,7 @@ final class LayoutCompatibility
             // its own never produces one, and the first pair stands.
             $seen = [\dirname($first) => $first, \dirname($second) => $second];
             for ($probe = 2; \count($seen) === $probe && $probe < self::PATH_PROBES; ++$probe) {
-                $next = $paths->generate(self::PROBE_SCOPE, $upload, self::PROBE_MEDIA_TYPE);
+                $next = $paths->generate(self::PROBE_SCOPE, self::PROBE_MEDIA_TYPE);
                 if (isset($seen[\dirname($next)])) {
                     [$first, $second] = [$seen[\dirname($next)], $next];
 
@@ -162,7 +154,7 @@ final class LayoutCompatibility
                 $seen[\dirname($next)] = $next;
             }
         } catch (InvalidArgumentException $e) {
-            return "{$source} refused a probe upload: {$e->getMessage()}";
+            return "{$source} refused a probe: {$e->getMessage()}";
         }
 
         return self::probe($first, $second, $layout, $source);
@@ -171,12 +163,9 @@ final class LayoutCompatibility
     /**
      * @throws InvalidConfigException
      */
-    public static function assertPaths(
-        PathGeneratorInterface $paths,
-        StoreInterface $store,
-        StreamFactoryInterface $streams,
-    ): void {
-        self::raise(self::pathsProblem($paths, $store->layout(), $streams), $store);
+    public static function assertPaths(PathGeneratorInterface $paths, StoreInterface $store): void
+    {
+        self::raise(self::pathsProblem($paths, $store->layout()), $store);
     }
 
     /**
@@ -257,8 +246,8 @@ final class LayoutCompatibility
             $deleteA = $layout->deletion($a);
             $deleteB = $layout->deletion($b);
             $derivative = new DerivativeDescriptor('probe', 'webp', 'image/webp');
-            $derivativeA = $layout->derivativePath(self::file($a), $derivative);
-            $derivativeB = $layout->derivativePath(self::file($b), $derivative);
+            $derivativeA = $layout->derivativePath($a, $derivative);
+            $derivativeB = $layout->derivativePath($b, $derivative);
         } catch (InvalidArgumentException $e) {
             return "{$pair}: {$e->getMessage()}";
         }
@@ -279,19 +268,6 @@ final class LayoutCompatibility
         }
 
         return null;
-    }
-
-    private static function file(StoredObjectId $object): File
-    {
-        return File::create(
-            id: self::PROBE_SCOPE,
-            storeName: self::PROBE_SCOPE,
-            groupName: self::PROBE_SCOPE,
-            relativePath: $object->relativePath,
-            originalName: self::PROBE_SCOPE,
-            size: 0,
-            createdAt: new DateTimeImmutable('@0'),
-        );
     }
 
     /**

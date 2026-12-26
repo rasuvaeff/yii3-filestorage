@@ -90,6 +90,11 @@ final class GcCommand extends Command
     private array $warned = [];
 
     /**
+     * Built by the container. The command's name, options, exit codes and
+     * JSON are the contract; what it is built from is not.
+     *
+     * @internal
+     *
      * @param BlobLedgerInterface|null $ledger Absent when no deduplication
      *        backend is installed. Orphan sweeping still works.
      * @param FileScopeProviderInterface|null $scopes Present when the
@@ -141,7 +146,7 @@ final class GcCommand extends Command
             ->addOption('store', null, InputOption::VALUE_REQUIRED, 'Limit the orphan sweep to one store')
             ->addOption('limit', null, InputOption::VALUE_REQUIRED, 'Stop after this many deletions', '1000')
             ->addOption('after', null, InputOption::VALUE_REQUIRED, 'Resume the orphan sweep after this path (needs --store)')
-            ->addOption('max-scan', null, InputOption::VALUE_REQUIRED, 'Stop the orphan sweep after examining this many objects', '0')
+            ->addOption('max-scan', null, InputOption::VALUE_REQUIRED, 'Stop the orphan sweep after examining this many objects (default: all of them)')
             ->addOption('min-age', null, InputOption::VALUE_REQUIRED, 'ISO 8601 duration: only objects and rows older than this (default: the gc.gracePeriod param, PT1H as shipped)')
             ->addOption('retention', null, InputOption::VALUE_REQUIRED, 'ISO 8601 duration: keep quarantined orphans and released files this long (default: the gc.retention param, P7D as shipped)');
 
@@ -155,8 +160,8 @@ final class GcCommand extends Command
         $io = Json::style($input, $output, $log);
         $this->warned = [];
         $apply = (bool) ($input->getOptions()['apply'] ?? false);
-        $limit = max(1, (int) $input->getOption('limit'));
-        $maxScan = max(0, (int) $input->getOption('max-scan'));
+        $limit = Numbers::positive($input, 'limit') ?? 1;
+        $maxScan = Numbers::positive($input, 'max-scan') ?? 0;
         $orphansRequested = (bool) ($input->getOptions()['orphans'] ?? false);
         $storeName = $this->stringOption($input, 'store');
         $after = $this->stringOption($input, 'after');
@@ -238,23 +243,62 @@ final class GcCommand extends Command
             ),
         ));
 
-        if (Json::enabled($input)) {
-            Json::emit($output, [
-                'applied' => $apply,
-                'releasedRows' => $released,
-                'blobsCollected' => $blobs,
-                'orphanObjects' => $orphans['found'] ?? null,
-                'orphansTooNew' => $orphans['tooNew'] ?? null,
-                'orphansUndated' => $orphans['undated'] ?? null,
-                'nextCursor' => $orphans['nextCursor'] ?? null,
-                'orphanSweepSkipped' => $orphans['skipped'] ?? null,
-                'abandonedPartials' => $orphans['partials'] ?? null,
-                'quarantine' => $quarantine,
-                'log' => $log,
-            ]);
+        // An entry nothing could be done about is work left undone: the exit
+        // code has to say so, or a cron never does.
+        $errors = $quarantine['failed'] === 0 ? [] : [sprintf(
+            '%d quarantine entr%s could not be settled; see the log.',
+            $quarantine['failed'],
+            $quarantine['failed'] === 1 ? 'y' : 'ies',
+        )];
+        foreach ($errors as $error) {
+            $io->error($error);
         }
 
-        return Command::SUCCESS;
+        $this->report($input, $output, $log, $apply, $errors, $released, $blobs, $orphans, $quarantine);
+
+        return $errors === [] ? Command::SUCCESS : Command::FAILURE;
+    }
+
+    /**
+     * One shape for a run and for a refusal: every key is there, null where
+     * there is nothing to report.
+     *
+     * @param array<int, string> $log
+     * @param list<string> $errors
+     * @param array{found: int, tooNew: int, undated: int, scanned: int, nextCursor: array{store: string, after: string}|null, skipped: bool, partials: int}|null $orphans
+     * @param array{restored: int, purged: int, kept: int, failed: int}|null $quarantine
+     */
+    private function report(
+        InputInterface $input,
+        OutputInterface $output,
+        array $log,
+        bool $apply,
+        array $errors,
+        ?int $released = null,
+        ?int $blobs = null,
+        ?array $orphans = null,
+        ?array $quarantine = null,
+    ): void {
+        if (!Json::enabled($input)) {
+            return;
+        }
+
+        Json::emit($output, [
+            'ok' => $errors === [],
+            'errors' => $errors,
+            'applied' => $apply,
+            'releasedRows' => $released,
+            'blobsCollected' => $blobs,
+            'orphanObjects' => $orphans['found'] ?? null,
+            'orphansTooNew' => $orphans['tooNew'] ?? null,
+            'orphansUndated' => $orphans['undated'] ?? null,
+            'objectsScanned' => $orphans['scanned'] ?? null,
+            'orphanSweepSkipped' => $orphans['skipped'] ?? null,
+            'abandonedPartials' => $orphans['partials'] ?? null,
+            'quarantine' => $quarantine,
+            'nextCursor' => $orphans['nextCursor'] ?? null,
+            'log' => $log,
+        ]);
     }
 
     /**
@@ -269,9 +313,7 @@ final class GcCommand extends Command
         string $error,
     ): int {
         $io->error($error);
-        if (Json::enabled($input)) {
-            Json::emit($output, ['applied' => $apply, 'error' => $error, 'log' => $log]);
-        }
+        $this->report($input, $output, $log, $apply, [$error]);
 
         return Command::FAILURE;
     }
@@ -559,9 +601,13 @@ final class GcCommand extends Command
 
         $released = 0;
         $after = null;
+        $groups = $this->policies->applicationOwnedGroups();
+        if ($groups === []) {
+            return 0;
+        }
 
         while ($released < $limit) {
-            $page = iterator_to_array($this->repository->files($after, self::PAGE), preserve_keys: false);
+            $page = iterator_to_array($this->repository->files($after, self::PAGE, $groups), preserve_keys: false);
             if ($page === []) {
                 break;
             }
@@ -847,7 +893,7 @@ final class GcCommand extends Command
      * @param non-empty-string|null $storeName
      * @param non-empty-string|null $after
      *
-     * @return array{found: int, tooNew: int, undated: int, nextCursor: array{store: string, after: string}|null, skipped: bool, partials: int}
+     * @return array{found: int, tooNew: int, undated: int, scanned: int, nextCursor: array{store: string, after: string}|null, skipped: bool, partials: int}
      */
     private function sweepOrphans(
         SymfonyStyle $io,
@@ -869,6 +915,7 @@ final class GcCommand extends Command
                 'found' => 0,
                 'tooNew' => 0,
                 'undated' => 0,
+                'scanned' => 0,
                 'nextCursor' => $storeName !== null && $after !== null ? ['store' => $storeName, 'after' => $after] : null,
                 'skipped' => true,
                 'partials' => 0,
@@ -888,8 +935,6 @@ final class GcCommand extends Command
         $partials = $result['nextCursor'] === null && $result['found'] < $limit
             ? $this->sweepPartials($io, $apply, max(1, $limit - $result['found']), $names, $minAge)
             : 0;
-
-        unset($result['scanned']);
 
         return $result + ['skipped' => false, 'partials' => $partials];
     }

@@ -8,7 +8,6 @@ use Override;
 use Psr\Clock\ClockInterface;
 use Rasuvaeff\Yii3Filestorage\Id\IdGeneratorInterface;
 use Rasuvaeff\Yii3Filestorage\Mime\ExtensionMap;
-use Rasuvaeff\Yii3Filestorage\Upload;
 
 /**
  * `<group>/<YYYY>/<MM>/<DD>/<uuidv7>/original.<ext>`.
@@ -28,7 +27,7 @@ final readonly class DatePathGenerator implements PathGeneratorInterface
     ) {}
 
     #[Override]
-    public function generate(string $groupName, Upload $upload, ?string $mediaType): string
+    public function generate(string $groupName, ?string $mediaType): string
     {
         return $groupName
             . '/' . $this->clock->now()->format('Y/m/d')

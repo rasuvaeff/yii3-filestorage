@@ -51,9 +51,9 @@ final class CountingLedger implements BlobLedgerBatchLookupInterface
     }
 
     #[Override]
-    public function commit(BlobReservation $reservation, File $file): void
+    public function commit(BlobReservation $reservation, File $file, DateTimeImmutable $deleteAfter): void
     {
-        $this->inner->commit($reservation, $file);
+        $this->inner->commit($reservation, $file, $deleteAfter);
     }
 
     #[Override]

@@ -6,6 +6,7 @@ namespace Rasuvaeff\Yii3Filestorage;
 
 use DateTimeImmutable;
 use InvalidArgumentException;
+use Rasuvaeff\Yii3Filestorage\Store\StoredObjectId;
 
 /**
  * Metadata of one stored object.
@@ -55,8 +56,6 @@ final readonly class File
 
     private const string NAME_PATTERN = '/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}\z/';
     private const string SHA256_PATTERN = '/^[a-f0-9]{64}\z/';
-    private const string TRAVERSAL_PATTERN = '~(?:^|/)\.\.(?:/|\z)~';
-
     /**
      * @param non-empty-string $id
      * @param non-empty-string $storeName
@@ -267,13 +266,7 @@ final readonly class File
      */
     private static function requireRelativePath(string $value): string
     {
-        if (
-            $value === ''
-            || str_starts_with($value, '/')
-            || str_contains($value, "\0")
-            || str_contains($value, '\\')
-            || preg_match(self::TRAVERSAL_PATTERN, $value) === 1
-        ) {
+        if ($value === '' || !StoredObjectId::isValid($value)) {
             throw new InvalidArgumentException("Invalid relative path \"{$value}\"");
         }
 

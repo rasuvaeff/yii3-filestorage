@@ -6,6 +6,7 @@ namespace Rasuvaeff\Yii3Filestorage\Command;
 
 use Override;
 use Rasuvaeff\Yii3Filestorage\Exception\InvalidConfigException;
+use Rasuvaeff\Yii3Filestorage\Exception\StoreException;
 use Rasuvaeff\Yii3Filestorage\File;
 use Rasuvaeff\Yii3Filestorage\Repository\MaintenanceRepositoryInterface;
 use Rasuvaeff\Yii3Filestorage\Store\StoreInterface;
@@ -37,6 +38,12 @@ use Symfony\Component\Console\Style\SymfonyStyle;
 #[AsCommand(name: 'filestorage:backfill-hash', description: 'Compute content hashes for rows that lack one')]
 final class BackfillHashCommand extends Command
 {
+    /**
+     * Built by the container. The command's name, options, exit codes and
+     * JSON are the contract; what it is built from is not.
+     *
+     * @internal
+     */
     public function __construct(
         private readonly StoreRegistry $stores,
         private readonly MaintenanceRepositoryInterface $repository,
@@ -58,7 +65,7 @@ final class BackfillHashCommand extends Command
     {
         $io = new SymfonyStyle($input, $output);
         $apply = (bool) ($input->getOptions()['apply'] ?? false);
-        $limit = max(1, (int) $input->getOption('limit'));
+        $limit = Numbers::positive($input, 'limit') ?? 1;
         $after = $this->stringOption($input, 'after');
 
         if (!$apply) {
@@ -119,7 +126,7 @@ final class BackfillHashCommand extends Command
             $seen === 1 ? '' : 's',
         ));
 
-        return Command::SUCCESS;
+        return $unreadable === 0 ? Command::SUCCESS : Command::FAILURE;
     }
 
     /**
@@ -127,7 +134,11 @@ final class BackfillHashCommand extends Command
      */
     private function hash(File $file): ?string
     {
-        $stream = $this->storeFor($file->storeName)?->stream($file);
+        try {
+            $stream = $this->storeFor($file->storeName)?->stream($file);
+        } catch (StoreException) {
+            return null;
+        }
         if (!$stream instanceof \Psr\Http\Message\StreamInterface) {
             return null;
         }

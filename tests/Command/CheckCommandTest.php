@@ -30,7 +30,6 @@ use Rasuvaeff\Yii3Filestorage\Store\StoreRegistry;
 use Rasuvaeff\Yii3Filestorage\Test\InMemoryStore;
 use Rasuvaeff\Yii3Filestorage\Test\MemoryRepository;
 use Rasuvaeff\Yii3Filestorage\Test\UrlCapableInMemoryStore;
-use Rasuvaeff\Yii3Filestorage\Upload;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Tester\CommandTester;
 use Testo\Assert;
@@ -134,10 +133,10 @@ final class CheckCommandTest
         Assert::same($decoded['groups'], [
             [
                 'group' => '*',
-                'accepts' => [],
+                'allowedMimeTypes' => [],
                 'maxBytes' => 0,
                 'maxPixels' => 40_000_000,
-                'directPublicUrl' => false,
+                'allowDirectPublicUrl' => false,
             ],
         ]);
         // The log is the decorated report the text mode would have printed —
@@ -676,7 +675,7 @@ final class CheckCommandTest
     {
         $paths = new class implements PathGeneratorInterface {
             #[Override]
-            public function generate(string $groupName, Upload $upload, ?string $mediaType): string
+            public function generate(string $groupName, ?string $mediaType): string
             {
                 return $groupName . '/' . bin2hex(random_bytes(8)) . '.jpg';
             }
@@ -910,7 +909,6 @@ final class CheckCommandTest
             scopedFiles: $scopedFiles,
             contentKeys: $contentKeys,
             paths: $paths,
-            streams: $paths instanceof \Rasuvaeff\Yii3Filestorage\Path\PathGeneratorInterface ? $this->factory : null,
             references: $references,
         );
 

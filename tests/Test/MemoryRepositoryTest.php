@@ -195,4 +195,45 @@ final class MemoryRepositoryTest
         Assert::same(count($all), 2);
     }
 
+    public function filesKeepsToTheGroupsAskedFor(): void
+    {
+        foreach (['a' => 'avatars', 'b' => 'docs', 'c' => 'avatars', 'd' => 'media'] as $id => $group) {
+            $this->repository->save($this->grouped($id, $group));
+        }
+        $ids = fn(?array $groups, int $limit = 10, ?string $after = null): array => array_map(
+            static fn(File $file): string => $file->id,
+            iterator_to_array($this->repository->files($after, $limit, $groups), preserve_keys: false),
+        );
+
+        Assert::same($ids(['avatars']), ['a', 'c']);
+        Assert::same($ids(['avatars', 'media']), ['a', 'c', 'd']);
+        Assert::same($ids(['avatars'], 1), ['a'], 'the limit counts what is yielded');
+        Assert::same($ids(['avatars'], 10, 'a'), ['c']);
+        Assert::same($ids(null), ['a', 'b', 'c', 'd']);
+        Assert::same($ids([]), [], 'an empty list is no group, never every group');
+    }
+
+    public function findManyAnswersWithTheRowsThatExist(): void
+    {
+        $this->repository->save($this->grouped('a', 'docs'));
+        $this->repository->save($this->grouped('b', 'docs'));
+
+        $found = $this->repository->findMany(['b', 'gone', 'a', 'b']);
+
+        Assert::same(array_map(static fn(File $file): string => $file->id, $found), ['b', 'a']);
+        Assert::same($this->repository->findMany([]), []);
+    }
+
+    private function grouped(string $id, string $group): File
+    {
+        return File::create(
+            id: $id,
+            storeName: 'upload',
+            groupName: $group,
+            relativePath: "{$group}/{$id}/original.bin",
+            originalName: 'x.bin',
+            size: 1,
+            createdAt: new \DateTimeImmutable('2026-01-01T00:00:00+00:00'),
+        );
+    }
 }

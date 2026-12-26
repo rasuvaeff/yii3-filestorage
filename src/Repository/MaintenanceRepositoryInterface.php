@@ -13,8 +13,7 @@ use Rasuvaeff\Yii3Filestorage\File;
  * {@see \Rasuvaeff\Yii3Filestorage\Store\MaintenanceStoreInterface}: `verify`,
  * `stat` and `backfill-hash` need to page through every row, and that is not
  * something every implementation of a three-method interface should have to
- * provide. It is declared before the first release so growing it later is not
- * a breaking change for third-party repositories.
+ * provide.
  *
  * @api
  */
@@ -25,10 +24,12 @@ interface MaintenanceRepositoryInterface extends RepositoryInterface
      *
      * @param non-empty-string|null $afterId Exclusive cursor.
      * @param int<1, max> $limit
+     * @param list<non-empty-string>|null $groupNames Only rows of these groups; null is every group, and an
+     *        empty list is none — never all.
      *
      * @return iterable<int, File>
      */
-    public function files(?string $afterId = null, int $limit = 1000): iterable;
+    public function files(?string $afterId = null, int $limit = 1000, ?array $groupNames = null): iterable;
 
     /**
      * The relative paths of this store's rows that live in any of the given

@@ -4,8 +4,6 @@ declare(strict_types=1);
 
 namespace Rasuvaeff\Yii3Filestorage\Path;
 
-use Rasuvaeff\Yii3Filestorage\Upload;
-
 /**
  * Produces the relative path of a newly stored object.
  *
@@ -28,10 +26,11 @@ interface PathGeneratorInterface
 {
     /**
      * @param non-empty-string $groupName
-     * @param non-empty-string|null $mediaType The *detected* type. The extension is
-     *        derived from it alone; the client filename never contributes.
+     * @param non-empty-string|null $mediaType The *detected* type, the only thing known about the
+     *        content here. The upload is not passed: its name and declared type are the client's,
+     *        and a path must not carry either.
      *
      * @return non-empty-string Relative path under the store root.
      */
-    public function generate(string $groupName, Upload $upload, ?string $mediaType): string;
+    public function generate(string $groupName, ?string $mediaType): string;
 }
