@@ -764,6 +764,9 @@ a table too large for one run is a sequence of bounded runs:
 
 A windowed `stat` (`--after`, or stopped at `--limit`) says so: its distinct
 objects and sharing are counted within the window only (JSON: `windowed`).
+To count distinct objects `stat` keeps one entry per row of the run in memory
+(none under tenancy, where the physical figures are withheld): on a table of
+tens of millions of rows, bound the run with `--limit`.
 
 `gc --orphans` pages a store by path instead: `--max-scan=N` bounds the objects
 examined, and when it or `--limit` stops the sweep early it prints
