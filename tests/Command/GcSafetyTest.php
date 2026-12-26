@@ -1255,6 +1255,58 @@ final class GcSafetyTest
     }
 
     /**
+     * The other place a restore can fail: after the row would not be deleted.
+     * The row failure is the one to report — the row still points at the
+     * bytes, so the next run restores them.
+     */
+    public function aFailedRestoreAfterAFailedRowDeleteStillReportsTheRowFailure(): void
+    {
+        $file = $this->stored('old', 'avatars', 'avatars/aa/old/original.jpg');
+        $this->clock->advance(new DateInterval('PT2H'));
+        $store = new InterleavingStore($this->store);
+        $store->refuseEntriesHolding($file->relativePath);
+        $failing = new InterleavingRepository($this->repository);
+        $failing->failDeletesWith(new \RuntimeException('database is gone'));
+        $tester = $this->tester(references: new ListReferenceChecker(), repository: $failing, stores: new StoreRegistry([$store]));
+
+        try {
+            $tester->execute(['--apply' => true]);
+            Assert::true(actual: false, message: 'the repository failure should have propagated');
+        } catch (\RuntimeException $e) {
+            Assert::same($e->getMessage(), 'database is gone');
+        }
+
+        Assert::string($this->flatten($tester->getDisplay()))->contains(
+            'Could not restore "old" after its row failed to release; the next run restores it while the row still references it',
+        );
+        Assert::true($this->store->isQuarantined($file->relativePath));
+        Assert::instanceOf($this->repository->find('old'), File::class);
+    }
+
+    /**
+     * Review 1.0 C22, the row side: a row of an application-owned group whose
+     * path does not fit the store's layout is a configuration mistake, and
+     * one such row must not end the run for the others.
+     */
+    public function anApplicationRowThatDoesNotFitTheLayoutDoesNotEndTheRun(): void
+    {
+        $this->stored('flat', 'avatars', 'avatars/abc.jpg');
+        $this->stored('good', 'avatars', 'avatars/aa/good/original.jpg');
+        $this->clock->advance(new DateInterval('PT2H'));
+
+        $tester = $this->tester(references: new ListReferenceChecker());
+        $status = $tester->execute(['--apply' => true, '--format' => 'json']);
+        $json = $this->decode($tester);
+
+        Assert::same($status, Command::SUCCESS);
+        Assert::same($json['releasedRows'], 1);
+        Assert::string($this->logText($json))->contains('Could not release "flat": "avatars/abc.jpg" does not fit the directory layout');
+        Assert::instanceOf($this->repository->find('flat'), File::class);
+        Assert::same($this->store->bytesAt('avatars/abc.jpg'), 'bytes');
+        Assert::null($this->repository->find('good'));
+    }
+
+    /**
      * Review 1.0 C16: a row the store could not release still counted.
      */
     public function aRowThatCouldNotBeReleasedIsNotCounted(): void

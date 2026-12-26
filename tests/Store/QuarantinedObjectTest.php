@@ -106,6 +106,17 @@ final class QuarantinedObjectTest
         yield 'uppercase hex' => ['1764237600-0123456789ABCDEF'];
         yield 'trailing newline' => ["1764237600-0123456789abcdef\n"];
         yield 'path' => ['../1764237600-0123456789abcdef'];
+        yield 'a time past the largest integer' => ['9223372036854775808-0123456789abcdef'];
+        yield 'nineteen nines' => ['9999999999999999999-0123456789abcdef'];
+    }
+
+    public function theLargestTimeAnIntegerHoldsIsStillAToken(): void
+    {
+        $token = \PHP_INT_MAX . '-0123456789abcdef';
+
+        Assert::true(QuarantinedObject::isToken($token));
+        Assert::same((new QuarantinedObject($token, [new StoredObjectId('x')]))->quarantinedAt->getTimestamp(), \PHP_INT_MAX);
+        Assert::true(QuarantinedObject::isToken('1999999999999999999-0123456789abcdef'));
     }
 
     public function anEmptyEntryIsRejected(): void

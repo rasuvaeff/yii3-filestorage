@@ -25,6 +25,9 @@ final readonly class QuarantinedObject
 {
     private const string TOKEN_PATTERN = '/^(\d{10,19})-[a-f0-9]{16}\z/';
 
+    /** As many digits as the largest integer has; the pattern allows no more. */
+    private const int MAX_SECONDS_DIGITS = 19;
+
     /** @var non-empty-string */
     public string $token;
 
@@ -40,7 +43,8 @@ final readonly class QuarantinedObject
      */
     public function __construct(string $token, array $objects)
     {
-        if (preg_match(self::TOKEN_PATTERN, $token, $matches) !== 1) {
+        $seconds = self::secondsOf($token);
+        if ($seconds === null) {
             throw new InvalidArgumentException("Invalid quarantine token \"{$token}\"");
         }
         if ($objects === []) {
@@ -51,7 +55,7 @@ final readonly class QuarantinedObject
 
         \assert($token !== '');
         $this->token = $token;
-        $this->quarantinedAt = new DateTimeImmutable('@' . $matches[1]);
+        $this->quarantinedAt = new DateTimeImmutable('@' . $seconds);
         $this->objects = $objects;
     }
 
@@ -75,6 +79,28 @@ final readonly class QuarantinedObject
 
     public static function isToken(string $candidate): bool
     {
-        return preg_match(self::TOKEN_PATTERN, $candidate) === 1;
+        return self::secondsOf($candidate) !== null;
+    }
+
+    /**
+     * The timestamp a token starts with, or null when it is not a token. Nineteen
+     * digits can spell a number past the largest integer, which is no moment
+     * at all: a directory named so by hand used to end the whole run with a
+     * date exception.
+     *
+     * @return numeric-string|null
+     */
+    private static function secondsOf(string $candidate): ?string
+    {
+        if (preg_match(self::TOKEN_PATTERN, $candidate, $matches) !== 1) {
+            return null;
+        }
+
+        $seconds = $matches[1];
+        if (\strlen($seconds) === self::MAX_SECONDS_DIGITS && strcmp($seconds, (string) \PHP_INT_MAX) > 0) {
+            return null;
+        }
+
+        return $seconds;
     }
 }
