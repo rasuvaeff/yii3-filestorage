@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Rasuvaeff\Yii3Filestorage\Tests\Store\Layout;
 
-use DateTimeImmutable;
 use InvalidArgumentException;
 use Rasuvaeff\Yii3Filestorage\File;
 use Rasuvaeff\Yii3Filestorage\Store\DerivativeDescriptor;
@@ -24,7 +23,7 @@ final class DirectoryLayoutTest
     {
         Assert::same(
             (new DirectoryLayout())->derivativePath(
-                $this->file('docs/ab/key/original.jpg'),
+                new StoredObjectId('docs/ab/key/original.jpg'),
                 new DerivativeDescriptor('thumb-v1', 'webp', 'image/webp'),
             ),
             'docs/ab/key/thumb-v1.webp',
@@ -87,7 +86,7 @@ final class DirectoryLayoutTest
             "would replace \"{$path}\" itself: the name of a file is not a name for one of its derivatives",
         );
 
-        (new DirectoryLayout())->derivativePath($this->file($path), new DerivativeDescriptor($name, $extension, 'image/jpeg'));
+        (new DirectoryLayout())->derivativePath(new StoredObjectId($path), new DerivativeDescriptor($name, $extension, 'image/jpeg'));
     }
 
     public static function ownNameProvider(): iterable
@@ -104,7 +103,7 @@ final class DirectoryLayoutTest
         $layout = new DirectoryLayout();
 
         Assert::same(
-            $layout->derivativePath($this->file('docs/ab/key/original.jpg'), new DerivativeDescriptor('original', 'webp', 'image/webp')),
+            $layout->derivativePath(new StoredObjectId('docs/ab/key/original.jpg'), new DerivativeDescriptor('original', 'webp', 'image/webp')),
             'docs/ab/key/original.webp',
         );
     }
@@ -114,7 +113,7 @@ final class DirectoryLayoutTest
     {
         Expect::exception(InvalidArgumentException::class)->withMessageContaining('needs FlatSiblingLayout');
 
-        (new DirectoryLayout())->derivativePath($this->file($path), new DerivativeDescriptor('s', 'webp', 'image/webp'));
+        (new DirectoryLayout())->derivativePath(new StoredObjectId($path), new DerivativeDescriptor('s', 'webp', 'image/webp'));
     }
 
     public static function foreignShapeProvider(): iterable
@@ -133,7 +132,7 @@ final class DirectoryLayoutTest
 
         Assert::same($layout->deletion(new StoredObjectId($path))->path, $directory);
         Assert::same(
-            $layout->derivativePath($this->file($path), new DerivativeDescriptor('s', 'webp', 'image/webp')),
+            $layout->derivativePath(new StoredObjectId($path), new DerivativeDescriptor('s', 'webp', 'image/webp')),
             $directory . '/s.webp',
         );
     }
@@ -143,18 +142,5 @@ final class DirectoryLayoutTest
         yield 'with an extension' => ['docs/ab/key/original.jpg', 'docs/ab/key'];
         yield 'without one' => ['sha/ab/cd/' . str_repeat('a', 64) . '/original', 'sha/ab/cd/' . str_repeat('a', 64)];
         yield 'a dotted extension' => ['docs/key/original.tar.gz', 'docs/key'];
-    }
-
-    private function file(string $relativePath): File
-    {
-        return File::create(
-            id: 'f',
-            storeName: 's',
-            groupName: 'g',
-            relativePath: $relativePath,
-            originalName: 'x',
-            size: 0,
-            createdAt: new DateTimeImmutable('2026-01-01T00:00:00+00:00'),
-        );
     }
 }

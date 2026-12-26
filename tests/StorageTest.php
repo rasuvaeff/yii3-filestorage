@@ -302,7 +302,7 @@ final class StorageTest
             createdAt: $this->clock->now(),
         );
         $blob = BlobId::create($first->storeName, $first->relativePath);
-        $ledger->commit($ledger->reserve($blob, hash('sha256', 'shared'), 6, $this->clock->now()->add(new DateInterval('PT1H'))), $second);
+        $ledger->commit($ledger->reserve($blob, hash('sha256', 'shared'), 6, $this->clock->now()->add(new DateInterval('PT1H'))), $second, new \DateTimeImmutable('2100-01-01T00:00:00+00:00'));
 
         try {
             $storage->remove($first->id);
@@ -339,7 +339,7 @@ final class StorageTest
         $storage = $this->storage(ledger: $ledger);
         $file = $storage->add($this->upload('shared'));
         $blob = BlobId::create($file->storeName, $file->relativePath);
-        $ledger->commit($ledger->reserve($blob, hash('sha256', 'shared'), 6, $this->clock->now()->add(new DateInterval('PT1H'))), $file);
+        $ledger->commit($ledger->reserve($blob, hash('sha256', 'shared'), 6, $this->clock->now()->add(new DateInterval('PT1H'))), $file, new \DateTimeImmutable('2100-01-01T00:00:00+00:00'));
 
         try {
             $storage->withProxyUrls(null)->remove($file->id);

@@ -23,7 +23,6 @@ final class ObjectSetTest
         $set = ObjectSet::tree(new StoredObjectId('docs/ab/key'));
 
         Assert::true($set->isTree());
-        Assert::null($set->base);
         Assert::same($set->path, 'docs/ab/key');
         Assert::same($set->directory(), 'docs/ab/key');
         Assert::same($set->contains($path), $member);
@@ -38,29 +37,6 @@ final class ObjectSetTest
         yield 'the parent' => ['docs/ab', false];
     }
 
-    #[DataProvider('siblingsProvider')]
-    public function siblingsAreTheBaseWithAnExtensionOrADashSuffix(string $path, bool $member): void
-    {
-        $set = ObjectSet::siblings('blobs/ab/cd', 'abc123');
-
-        Assert::false($set->isTree());
-        Assert::same($set->base, 'abc123');
-        Assert::same($set->path, 'blobs/ab/cd/abc123');
-        Assert::same($set->directory(), 'blobs/ab/cd');
-        Assert::same($set->contains($path), $member);
-    }
-
-    public static function siblingsProvider(): iterable
-    {
-        yield 'the bare base' => ['blobs/ab/cd/abc123', true];
-        yield 'the original' => ['blobs/ab/cd/abc123.jpg', true];
-        yield 'a derivative' => ['blobs/ab/cd/abc123-s-v1.webp', true];
-        yield 'a longer base' => ['blobs/ab/cd/abc1234.jpg', false];
-        yield 'another base' => ['blobs/ab/cd/abd123.jpg', false];
-        yield 'a nested path' => ['blobs/ab/cd/abc123.d/x.jpg', false];
-        yield 'another directory' => ['blobs/ab/ce/abc123.jpg', false];
-    }
-
     /**
      * Two blobs with one hash and different extensions share a base. The set
      * of one must not hold the other: collecting `<sha>.jpg` used to delete a
@@ -72,9 +48,7 @@ final class ObjectSetTest
         $set = ObjectSet::fileWithDerivatives('blobs/ab/cd', 'abc123', 'jpg');
 
         Assert::false($set->isTree());
-        Assert::same($set->base, 'abc123');
         Assert::same($set->path, 'blobs/ab/cd/abc123');
-        Assert::same($set->file, 'blobs/ab/cd/abc123.jpg');
         Assert::same($set->directory(), 'blobs/ab/cd');
         Assert::same($set->contains($path), $member);
     }
@@ -95,19 +69,18 @@ final class ObjectSetTest
     {
         $set = ObjectSet::fileWithDerivatives(null, 'abc', null);
 
-        Assert::same($set->file, 'abc');
         Assert::null($set->directory());
         Assert::true($set->contains('abc'));
         Assert::true($set->contains('abc-s.webp'));
         Assert::false($set->contains('abc.jpg'));
-        Assert::same(ObjectSet::fileWithDerivatives('', 'abc', 'jpg')->file, 'abc.jpg');
+        Assert::true(ObjectSet::fileWithDerivatives('', 'abc', 'jpg')->contains('abc.jpg'));
     }
 
     #[DataProvider('ambiguousBaseProvider')]
     public function anAmbiguousBaseOfAFileIsRejected(string $base): void
     {
         Expect::exception(InvalidArgumentException::class)->withMessageContaining(
-            "Invalid sibling base \"{$base}\": only letters, digits and underscores keep it unambiguous",
+            "Invalid base \"{$base}\": only letters, digits and underscores keep it apart from a derivative's suffix",
         );
 
         ObjectSet::fileWithDerivatives('d', $base, 'jpg');
@@ -130,32 +103,6 @@ final class ObjectSetTest
         yield 'a dash' => ['j-pg'];
         yield 'a slash' => ['a/b'];
         yield 'trailing newline' => ["jpg\n"];
-    }
-
-    public function aTreeAndTheBroadSiblingsNameNoFile(): void
-    {
-        Assert::null(ObjectSet::tree(new StoredObjectId('docs/ab/key'))->file);
-        Assert::null(ObjectSet::siblings('d', 'abc')->file);
-    }
-
-    public function siblingsAtTheRootHaveNoDirectory(): void
-    {
-        $set = ObjectSet::siblings(null, 'abc');
-
-        Assert::same($set->path, 'abc');
-        Assert::null($set->directory());
-        Assert::true($set->contains('abc.jpg'));
-        Assert::same(ObjectSet::siblings('', 'abc')->path, 'abc');
-    }
-
-    #[DataProvider('ambiguousBaseProvider')]
-    public function anAmbiguousBaseIsRejected(string $base): void
-    {
-        Expect::exception(InvalidArgumentException::class)->withMessageContaining(
-            "Invalid sibling base \"{$base}\": only letters, digits and underscores keep it unambiguous",
-        );
-
-        ObjectSet::siblings('d', $base);
     }
 
     public static function ambiguousBaseProvider(): iterable

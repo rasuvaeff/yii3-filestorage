@@ -41,10 +41,17 @@ interface ContentAddressableStoreInterface extends StoreInterface
      * Existing bytes are reused only after a size check; a mismatch is a
      * {@see StoreException}, never a silent reuse.
      *
+     * @param non-empty-string|null $mediaType Detected type, for a backend that stores one with the
+     *        object. Reused bytes keep the type they were first written with.
      * @param int $maxBytes Zero means no cap.
      *
      * @throws StoreException
      * @throws SizeLimitExceededException
      */
-    public function putIfAbsent(Upload $upload, StoredObjectId $object, int $maxBytes = 0): StoreResult;
+    public function putIfAbsent(
+        Upload $upload,
+        StoredObjectId $object,
+        ?string $mediaType = null,
+        int $maxBytes = 0,
+    ): StoreResult;
 }

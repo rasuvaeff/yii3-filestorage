@@ -104,7 +104,7 @@ final class MemoryBlobLedger implements BlobLedgerBatchLookupInterface
     }
 
     #[Override]
-    public function commit(BlobReservation $reservation, File $file): void
+    public function commit(BlobReservation $reservation, File $file, DateTimeImmutable $deleteAfter): void
     {
         $key = $reservation->blob->key();
         $row = $this->blobs[$key] ?? null;
@@ -123,12 +123,22 @@ final class MemoryBlobLedger implements BlobLedgerBatchLookupInterface
 
         $this->repository->save($file);
 
+        $previous = $this->fileBlobs[$file->id] ?? null;
+
         unset($row['reservations'][$reservation->token->value]);
-        $row['references']++;
+        if ($previous !== $key) {
+            $row['references']++;
+        }
         $row['state'] = BlobState::Active;
         $row['deleteAfter'] = null;
         $this->blobs[$key] = $row;
         $this->fileBlobs[$file->id] = $key;
+
+        if ($previous !== null && $previous !== $key && isset($this->blobs[$previous])) {
+            $left = $this->blobs[$previous];
+            $left['references'] = max(0, $left['references'] - 1);
+            $this->blobs[$previous] = $this->schedule($left, $deleteAfter);
+        }
     }
 
     #[Override]

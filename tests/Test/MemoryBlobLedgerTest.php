@@ -68,7 +68,7 @@ final class MemoryBlobLedgerTest
     {
         $reservation = $this->reserve();
 
-        $this->ledger->commit($reservation, $this->file('a'));
+        $this->ledger->commit($reservation, $this->file('a'), new \DateTimeImmutable('2100-01-01T00:00:00+00:00'));
 
         $record = $this->ledger->find($this->blob());
         Assert::same($record?->state, BlobState::Active);
@@ -84,7 +84,48 @@ final class MemoryBlobLedgerTest
 
         Expect::exception(LedgerException::class)->withMessageContaining('Unknown reservation');
 
-        $this->ledger->commit($forged, $this->file('a'));
+        $this->ledger->commit($forged, $this->file('a'), new \DateTimeImmutable('2100-01-01T00:00:00+00:00'));
+    }
+
+    /**
+     * `filestorage:deduplicate` commits a row that already exists to another
+     * blob. The one it leaves had no claim but this row, and nothing else
+     * would ever schedule it.
+     */
+    public function repointingARowSchedulesTheBlobItLeft(): void
+    {
+        $this->ledger->commit($this->reserve(), $this->file('a'), $this->at('01:00'));
+
+        $this->ledger->commit($this->reserveOther(), $this->file('a', relativePath: 'sha/da/39/original'), $this->at('02:00'));
+
+        $left = $this->ledger->find($this->blob());
+        Assert::same($left?->state, BlobState::PendingDelete);
+        Assert::equals($left?->deleteAfter, $this->at('02:00'));
+        Assert::same($this->ledger->find($this->otherBlob())?->state, BlobState::Active);
+    }
+
+    public function repointingOneOfTwoRowsLeavesTheBlobActive(): void
+    {
+        $this->ledger->commit($this->reserve(), $this->file('a'), $this->at('01:00'));
+        $this->ledger->commit($this->reserve(), $this->file('b'), $this->at('01:00'));
+
+        $this->ledger->commit($this->reserveOther(), $this->file('a', relativePath: 'sha/da/39/original'), $this->at('02:00'));
+
+        Assert::same($this->ledger->find($this->blob())?->state, BlobState::Active);
+    }
+
+    /**
+     * The same row committed to the same blob again is still one reference:
+     * releasing it must leave nothing behind.
+     */
+    public function committingARowToItsOwnBlobAgainCountsItOnce(): void
+    {
+        $this->ledger->commit($this->reserve(), $this->file('a'), $this->at('01:00'));
+        $this->ledger->commit($this->reserve(), $this->file('a'), $this->at('01:00'));
+
+        $this->ledger->releaseFile('a', $this->at('02:00'));
+
+        Assert::same($this->ledger->find($this->blob())?->state, BlobState::PendingDelete);
     }
 
     public function commitRejectsAReservationForAnUnknownBlob(): void
@@ -97,7 +138,7 @@ final class MemoryBlobLedgerTest
 
         Expect::exception(LedgerException::class)->withMessageContaining('Unknown reservation');
 
-        $this->ledger->commit($reservation, $this->file('a'));
+        $this->ledger->commit($reservation, $this->file('a'), new \DateTimeImmutable('2100-01-01T00:00:00+00:00'));
     }
 
     /**
@@ -111,7 +152,7 @@ final class MemoryBlobLedgerTest
 
         Expect::exception(LedgerException::class)->withMessageContaining('does not point at blob');
 
-        $this->ledger->commit($reservation, $this->file('a', relativePath: 'elsewhere/original'));
+        $this->ledger->commit($reservation, $this->file('a', relativePath: 'elsewhere/original'), new \DateTimeImmutable('2100-01-01T00:00:00+00:00'));
     }
 
     public function commitRejectsAFileStoredInAnotherStore(): void
@@ -120,7 +161,7 @@ final class MemoryBlobLedgerTest
 
         Expect::exception(LedgerException::class)->withMessageContaining('does not point at blob');
 
-        $this->ledger->commit($reservation, $this->file('a', storeName: 'archive'));
+        $this->ledger->commit($reservation, $this->file('a', storeName: 'archive'), new \DateTimeImmutable('2100-01-01T00:00:00+00:00'));
     }
 
     /**
@@ -201,7 +242,7 @@ final class MemoryBlobLedgerTest
 
     public function revivingABlobThatStillHasReferencesReturnsItToActive(): void
     {
-        $this->ledger->commit($this->reserve(), $this->file('a'));
+        $this->ledger->commit($this->reserve(), $this->file('a'), new \DateTimeImmutable('2100-01-01T00:00:00+00:00'));
         // a second file arrives while the first still holds a reference
         $this->reserve();
         $record = $this->ledger->find($this->blob());
@@ -213,7 +254,7 @@ final class MemoryBlobLedgerTest
 
     public function releaseFileDropsTheRowAndDecrementsTheBlob(): void
     {
-        $this->ledger->commit($this->reserve(), $this->file('a'));
+        $this->ledger->commit($this->reserve(), $this->file('a'), new \DateTimeImmutable('2100-01-01T00:00:00+00:00'));
 
         Assert::true($this->ledger->releaseFile('a', $this->at('01:00')));
 
@@ -225,8 +266,8 @@ final class MemoryBlobLedgerTest
 
     public function releaseFileKeepsABlobOtherFilesStillReference(): void
     {
-        $this->ledger->commit($this->reserve(), $this->file('a'));
-        $this->ledger->commit($this->reserve(), $this->file('b'));
+        $this->ledger->commit($this->reserve(), $this->file('a'), new \DateTimeImmutable('2100-01-01T00:00:00+00:00'));
+        $this->ledger->commit($this->reserve(), $this->file('b'), new \DateTimeImmutable('2100-01-01T00:00:00+00:00'));
 
         Assert::true($this->ledger->releaseFile('a', $this->at('01:00')));
 
@@ -344,7 +385,7 @@ final class MemoryBlobLedgerTest
      */
     public function aReferencedBlobIsSkippedRatherThanEndingTheScan(): void
     {
-        $this->ledger->commit($this->reserve(), $this->file('a'));
+        $this->ledger->commit($this->reserve(), $this->file('a'), new \DateTimeImmutable('2100-01-01T00:00:00+00:00'));
         $this->ledger->release($this->reserveOther(), $this->at('01:00'));
 
         $lease = $this->ledger->claimForDeletion($this->at('02:00'), $this->at('02:05'));

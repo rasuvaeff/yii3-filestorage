@@ -108,6 +108,7 @@ final class PublicFileSystemStoreTest
             $file,
             new DerivativeDescriptor('thumb', 'webp', 'image/webp'),
             new DateTimeImmutable('+1 hour'),
+            $options,
         ));
     }
 

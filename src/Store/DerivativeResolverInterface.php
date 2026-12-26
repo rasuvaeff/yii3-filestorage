@@ -42,12 +42,13 @@ interface DerivativeResolverInterface
 
     /**
      * The physical identity the rendition is — or will be — stored under:
-     * versioned name, extension and authoritative media type.
+     * versioned name, extension and authoritative media type. It may depend on
+     * the file: a preset can keep the format of its source.
      *
      * @param non-empty-string $presetName
      *
      * @throws \Rasuvaeff\Yii3Filestorage\Exception\UnresolvableVariantException
      *         When the preset is not configured.
      */
-    public function descriptor(string $presetName): DerivativeDescriptor;
+    public function descriptor(File $file, string $presetName): DerivativeDescriptor;
 }

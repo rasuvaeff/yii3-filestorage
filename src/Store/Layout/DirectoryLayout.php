@@ -6,7 +6,6 @@ namespace Rasuvaeff\Yii3Filestorage\Store\Layout;
 
 use InvalidArgumentException;
 use Override;
-use Rasuvaeff\Yii3Filestorage\File;
 use Rasuvaeff\Yii3Filestorage\Store\DerivativeDescriptor;
 use Rasuvaeff\Yii3Filestorage\Store\StoredObjectId;
 
@@ -34,16 +33,16 @@ final readonly class DirectoryLayout implements ObjectLayoutInterface
     private const string NAME_PATTERN = '~^original(?:\.[^/]+)?\z~';
 
     #[Override]
-    public function derivativePath(File $file, DerivativeDescriptor $derivative): string
+    public function derivativePath(StoredObjectId $object, DerivativeDescriptor $derivative): string
     {
-        $this->requireKeyDirectory($file->relativePath);
+        $this->requireKeyDirectory($object->relativePath);
 
-        $path = $file->directory() . '/' . $derivative->fileName();
-        if ($path === $file->relativePath) {
+        $path = $object->directory() . '/' . $derivative->fileName();
+        if ($path === $object->relativePath) {
             // `original` is the file's own name here. A derivative called so,
             // with the file's extension, would be written over the file.
             throw new InvalidArgumentException(
-                "Derivative \"{$derivative->fileName()}\" would replace \"{$file->relativePath}\" itself: "
+                "Derivative \"{$derivative->fileName()}\" would replace \"{$object->relativePath}\" itself: "
                 . 'the name of a file is not a name for one of its derivatives',
             );
         }

@@ -161,6 +161,7 @@ final class OperationsCommandsTest
         $this->ledger->commit(
             $this->ledger->reserve($blob, $this->hash(), 5, $this->at('00:10')),
             $file,
+            new \DateTimeImmutable('2100-01-01T00:00:00+00:00'),
         );
         $this->ledger->releaseFile('a', $this->at('00:00'));
 
@@ -187,6 +188,7 @@ final class OperationsCommandsTest
         $this->ledger->commit(
             $this->ledger->reserve($blob, $this->hash(), 5, $this->at('00:10')),
             $file,
+            new \DateTimeImmutable('2100-01-01T00:00:00+00:00'),
         );
         $this->ledger->releaseFile('a', $this->at('00:00'));
         $command = new GcCommand($this->registry(), $this->repository, $this->clock(), $this->ledger);
@@ -260,7 +262,7 @@ final class OperationsCommandsTest
     {
         $file = $this->storeFile('a');
         $blob = BlobId::create('memory', $file->relativePath);
-        $this->ledger->commit($this->ledger->reserve($blob, $this->hash(), 5, $this->at('00:10')), $file);
+        $this->ledger->commit($this->ledger->reserve($blob, $this->hash(), 5, $this->at('00:10')), $file, new \DateTimeImmutable('2100-01-01T00:00:00+00:00'));
 
         $this->run(
             new GcCommand($this->registry(), $this->repository, $this->clock(), $this->ledger),
@@ -867,6 +869,7 @@ final class OperationsCommandsTest
         $this->ledger->commit(
             $this->ledger->reserve($blob, $this->hash(), 5, $this->at('00:10')),
             $file,
+            new \DateTimeImmutable('2100-01-01T00:00:00+00:00'),
         );
         $this->ledger->releaseFile('a', $this->at('00:00'));
 
@@ -1767,6 +1770,7 @@ final class OperationsCommandsTest
         $this->ledger->commit(
             $this->ledger->reserve($blob, hash('sha256', $contents), $file->size, $this->at('00:10')),
             $file,
+            new \DateTimeImmutable('2100-01-01T00:00:00+00:00'),
         );
         $this->ledger->releaseFile($id, $this->at('00:00'));
 

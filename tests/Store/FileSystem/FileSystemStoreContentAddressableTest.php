@@ -271,6 +271,7 @@ final class FileSystemStoreContentAddressableTest
         $ledger->commit(
             $ledger->reserve($blob, $sha, 5, $clock->now()->add(new DateInterval('PT1H'))),
             File::create(id: 'f', storeName: 'uploads', groupName: 'g', relativePath: $key, originalName: 'x', size: 5, createdAt: $clock->now()),
+            new \DateTimeImmutable('2100-01-01T00:00:00+00:00'),
         );
         $ledger->releaseFile('f', $clock->now());
         $lease = $ledger->claimForDeletion($clock->now(), $clock->now()->add(new DateInterval('PT5M')));

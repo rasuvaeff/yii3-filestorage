@@ -25,13 +25,11 @@ use Testo\Test;
 final class RandomPathGeneratorTest
 {
     private Psr17Factory $factory;
-    private Upload $upload;
 
     #[BeforeTest]
     public function setUp(): void
     {
         $this->factory = new Psr17Factory();
-        $this->upload = Upload::fromStream($this->factory->createStream('x'), 'thing.bin', $this->factory);
     }
 
     /**
@@ -40,7 +38,7 @@ final class RandomPathGeneratorTest
      */
     public function producesGroupTwoFanOutSegmentsAKeyDirectoryAndAnObject(): void
     {
-        $path = (new RandomPathGenerator())->generate('avatars', $this->upload, 'image/png');
+        $path = (new RandomPathGenerator())->generate('avatars', 'image/png');
 
         Assert::same(
             preg_match('~^avatars/[0-9a-f]{2}/[0-9a-f]{2}/[0-9a-f]{32}/original\.png\z~', $path),
@@ -58,14 +56,14 @@ final class RandomPathGeneratorTest
      */
     public function aPrefixPutsEveryGroupUnderOneSubtree(): void
     {
-        $path = (new RandomPathGenerator(prefix: 'files'))->generate('lineups', $this->upload, 'image/png');
+        $path = (new RandomPathGenerator(prefix: 'files'))->generate('lineups', 'image/png');
 
         Assert::same(
             preg_match('~^files/lineups/[0-9a-f]{2}/[0-9a-f]{2}/[0-9a-f]{32}/original\.png\z~', $path),
             1,
             $path,
         );
-        Assert::true(str_starts_with((new RandomPathGenerator(prefix: 'a/b-c_d'))->generate('g', $this->upload, null), 'a/b-c_d/g/'));
+        Assert::true(str_starts_with((new RandomPathGenerator(prefix: 'a/b-c_d'))->generate('g', null), 'a/b-c_d/g/'));
     }
 
     #[DataProvider('invalidPrefixProvider')]
@@ -93,14 +91,14 @@ final class RandomPathGeneratorTest
     {
         $generator = new RandomPathGenerator();
 
-        Assert::true(str_ends_with($generator->generate('g', $this->upload, 'application/pdf'), '/original.pdf'));
-        Assert::true(str_ends_with($generator->generate('g', $this->upload, 'text/plain'), '/original.txt'));
+        Assert::true(str_ends_with($generator->generate('g', 'application/pdf'), '/original.pdf'));
+        Assert::true(str_ends_with($generator->generate('g', 'text/plain'), '/original.txt'));
     }
 
     public function anUnknownMediaTypeBecomesAnInertBinObject(): void
     {
         Assert::true(
-            str_ends_with((new RandomPathGenerator())->generate('g', $this->upload, null), '/original.bin'),
+            str_ends_with((new RandomPathGenerator())->generate('g', null), '/original.bin'),
         );
     }
 
@@ -108,12 +106,12 @@ final class RandomPathGeneratorTest
     {
         $generator = new RandomPathGenerator(new ExtensionMap(['image/jpeg' => 'jpeg']));
 
-        Assert::true(str_ends_with($generator->generate('g', $this->upload, 'image/jpeg'), '/original.jpeg'));
+        Assert::true(str_ends_with($generator->generate('g', 'image/jpeg'), '/original.jpeg'));
     }
 
     public function everyGeneratedPathIsAValidStoredObjectId(): void
     {
-        $path = (new RandomPathGenerator())->generate('avatars', $this->upload, 'image/png');
+        $path = (new RandomPathGenerator())->generate('avatars', 'image/png');
 
         Assert::same((new StoredObjectId($path))->relativePath, $path);
     }
@@ -129,8 +127,8 @@ final class RandomPathGeneratorTest
     {
         $generator = new RandomPathGenerator();
 
-        $first = $generator->generate($group, $this->upload, 'image/png');
-        $second = $generator->generate($group, $this->upload, 'image/png');
+        $first = $generator->generate($group, 'image/png');
+        $second = $generator->generate($group, 'image/png');
 
         Assert::true($first !== $second);
         Assert::true(str_starts_with($first, $group . '/'));

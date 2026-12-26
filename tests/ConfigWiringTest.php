@@ -224,7 +224,7 @@ final class ConfigWiringTest
         $ledger = $container->get(BlobLedgerInterface::class);
         $file = $storage->add(Upload::fromStream($factory->createStream('shared'), 'a.txt', $factory));
         $blob = BlobId::create($file->storeName, $file->relativePath);
-        $ledger->commit($ledger->reserve($blob, hash('sha256', 'shared'), 6, new DateTimeImmutable('2026-01-01T01:00:00+00:00')), $file);
+        $ledger->commit($ledger->reserve($blob, hash('sha256', 'shared'), 6, new DateTimeImmutable('2026-01-01T01:00:00+00:00')), $file, new \DateTimeImmutable('2100-01-01T00:00:00+00:00'));
 
         Expect::exception(RemoveException::class)->withMessageContaining('shares its bytes with other files through the blob ledger');
 

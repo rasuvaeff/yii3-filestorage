@@ -1562,6 +1562,7 @@ final class GcSafetyTest
         $this->ledger->commit(
             $this->ledger->reserve($blob, hash('sha256', $content), \strlen($content), $this->clock->now()->add(new DateInterval('PT1H'))),
             $file,
+            new \DateTimeImmutable('2100-01-01T00:00:00+00:00'),
         );
 
         return $file;

@@ -4,9 +4,7 @@ declare(strict_types=1);
 
 namespace Rasuvaeff\Yii3Filestorage\Tests\Store\Layout;
 
-use DateTimeImmutable;
 use InvalidArgumentException;
-use Rasuvaeff\Yii3Filestorage\File;
 use Rasuvaeff\Yii3Filestorage\Store\DerivativeDescriptor;
 use Rasuvaeff\Yii3Filestorage\Store\Layout\FlatSiblingLayout;
 use Rasuvaeff\Yii3Filestorage\Store\StoredObjectId;
@@ -26,7 +24,7 @@ final class FlatSiblingLayoutTest
     {
         Assert::same(
             (new FlatSiblingLayout())->derivativePath(
-                $this->file('blobs/ab/12/' . self::SHA . '.jpg'),
+                new StoredObjectId('blobs/ab/12/' . self::SHA . '.jpg'),
                 new DerivativeDescriptor('s-v1', 'webp', 'image/webp'),
             ),
             'blobs/ab/12/' . self::SHA . '-s-v1.webp',
@@ -37,7 +35,7 @@ final class FlatSiblingLayoutTest
     {
         Assert::same(
             (new FlatSiblingLayout())->derivativePath(
-                $this->file('abc.jpg'),
+                new StoredObjectId('abc.jpg'),
                 new DerivativeDescriptor('m', 'webp', 'image/webp'),
             ),
             'abc-m.webp',
@@ -67,7 +65,6 @@ final class FlatSiblingLayoutTest
 
         Assert::false($set->isTree());
         Assert::same($set->path, 'blobs/ab/cd/abc');
-        Assert::same($set->base, 'abc');
         Assert::true($set->contains('blobs/ab/cd/abc.jpg'));
         Assert::true($set->contains('blobs/ab/cd/abc-m.webp'));
         Assert::false($set->contains('blobs/ab/cd/abcd.jpg'));
@@ -93,7 +90,7 @@ final class FlatSiblingLayoutTest
         $set = (new FlatSiblingLayout())->deletion(new StoredObjectId('abc'));
 
         Assert::same($set->path, 'abc');
-        Assert::same($set->file, 'abc');
+        Assert::true($set->contains('abc'));
     }
 
     #[DataProvider('ambiguousNameProvider')]
@@ -112,7 +109,7 @@ final class FlatSiblingLayoutTest
     {
         Expect::exception(InvalidArgumentException::class)->withMessageContaining('does not fit the flat sibling layout');
 
-        (new FlatSiblingLayout())->derivativePath($this->file($path), new DerivativeDescriptor('m', 'webp', 'image/webp'));
+        (new FlatSiblingLayout())->derivativePath(new StoredObjectId($path), new DerivativeDescriptor('m', 'webp', 'image/webp'));
     }
 
     public static function ambiguousNameProvider(): iterable
@@ -121,18 +118,5 @@ final class FlatSiblingLayoutTest
         yield 'two extensions' => ['d/foo.tar.gz'];
         yield 'trailing newline' => ["d/foo.jpg\n"];
         yield 'dot first' => ['d/.jpg'];
-    }
-
-    private function file(string $relativePath): File
-    {
-        return File::create(
-            id: 'f',
-            storeName: 's',
-            groupName: 'g',
-            relativePath: $relativePath,
-            originalName: 'x',
-            size: 0,
-            createdAt: new DateTimeImmutable('2026-01-01T00:00:00+00:00'),
-        );
     }
 }
