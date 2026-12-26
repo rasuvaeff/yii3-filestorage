@@ -117,6 +117,28 @@ final class FileSystemStoreQuarantineTest
         Assert::true(is_dir($this->root . '/docs/ab'));
     }
 
+    /**
+     * On a real disk: the deletion set of `<base>.jpg` is that file and its
+     * `<base>-*` derivatives, not every `<base>.<anything>` beside it.
+     */
+    public function theFlatSetOfAFileLeavesTheSameBaseUnderAnotherExtension(): void
+    {
+        $layout = new FlatSiblingLayout();
+        $flat = new FileSystemStore('upload', $this->root, $this->factory, quarantinePath: $this->quarantine, layout: $layout);
+        $this->place('blobs/ab/cd/abcd.jpg', 'as jpg');
+        $this->place('blobs/ab/cd/abcd-s-v1.webp', 'preview');
+        $this->place('blobs/ab/cd/abcd.bin', 'as bin');
+        $this->place('blobs/ab/cd/abcd', 'bare');
+
+        $entry = $flat->quarantine($layout->deletion(new StoredObjectId('blobs/ab/cd/abcd.jpg')), $this->now);
+
+        Assert::same(\count($entry?->objects ?? []), 2);
+        Assert::false(is_file($this->root . '/blobs/ab/cd/abcd.jpg'));
+        Assert::false(is_file($this->root . '/blobs/ab/cd/abcd-s-v1.webp'));
+        Assert::same(file_get_contents($this->root . '/blobs/ab/cd/abcd.bin'), 'as bin');
+        Assert::same(file_get_contents($this->root . '/blobs/ab/cd/abcd'), 'bare');
+    }
+
     public function aKeyDirectoryWithSomethingLeftInItStays(): void
     {
         $this->place('docs/ab/cd/key/original.jpg', 'orphan');

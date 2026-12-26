@@ -54,6 +54,7 @@ final class LayoutCompatibility
 {
     private const string PROBE_SCOPE = 'probe';
     private const string PROBE_EXTENSION = 'jpg';
+    private const string OTHER_PROBE_EXTENSION = 'bin';
     private const string PROBE_MEDIA_TYPE = 'image/jpeg';
     /**
         * Paths generated while looking for two that share a directory. Enough
@@ -81,7 +82,44 @@ final class LayoutCompatibility
             return "{$source} refused a probe digest: {$e->getMessage()}";
         }
 
-        return self::probe($first, $second, $layout, $source);
+        return self::probe($first, $second, $layout, $source)
+            ?? self::sameContentProblem($keys, $first, $layout, $source);
+    }
+
+    /**
+     * One digest under another extension, or under none, is another key of a
+     * generator that puts the extension into the path — the same bytes stored
+     * as a second blob. Deleting one must leave the other.
+     *
+     * @return non-empty-string|null
+     */
+    private static function sameContentProblem(
+        ContentAddressedKeyGeneratorInterface $keys,
+        string $first,
+        ObjectLayoutInterface $layout,
+        string $source,
+    ): ?string {
+        foreach ([self::OTHER_PROBE_EXTENSION, null] as $extension) {
+            try {
+                $other = $keys->generate(self::PROBE_SCOPE, 'abcd' . str_repeat('0', 60), $extension);
+                if ($other === $first) {
+                    continue;
+                }
+
+                $removesOther = $layout->deletion(new StoredObjectId($first))->contains($other)
+                    || $layout->deletion(new StoredObjectId($other))->contains($first);
+            } catch (InvalidArgumentException) {
+                // A generator or a layout that refuses the variant never stores it.
+                continue;
+            }
+
+            if ($removesOther) {
+                return "{$source} and layout " . $layout::class . " cannot share a store: deleting \"{$first}\" would also "
+                    . "remove \"{$other}\", the same content stored under another extension";
+            }
+        }
+
+        return null;
     }
 
     /**

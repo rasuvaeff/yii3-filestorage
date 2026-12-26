@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Rasuvaeff\Yii3Filestorage\Tests\Store\Layout;
 
+use InvalidArgumentException;
 use Nyholm\Psr7\Factory\Psr17Factory;
 use Override;
 use Rasuvaeff\Yii3Filestorage\Exception\InvalidConfigException;
@@ -104,6 +105,115 @@ final class LayoutCompatibilityTest
         $problem = LayoutCompatibility::contentKeysProblem(new FlatSha256KeyGenerator(), $this->bucketLayout());
 
         Assert::string((string) $problem)->contains('would also remove "probe/ab/cd/abcd1111');
+    }
+
+    /**
+     * One digest under two extensions is two keys of a flat generator. A
+     * layout whose deletion takes every `<base>.<anything>` removes the
+     * second blob with the first — what `FlatSiblingLayout` did until 0.10.1.
+     */
+    public function aLayoutThatTakesTheSameDigestUnderAnotherExtensionIsAProblem(): void
+    {
+        $layout = $this->broadFlatLayout();
+
+        $problem = LayoutCompatibility::contentKeysProblem(new FlatSha256KeyGenerator(), $layout);
+
+        Assert::same(
+            $problem,
+            'Content-addressed key generator ' . FlatSha256KeyGenerator::class . ' and layout ' . $layout::class
+            . ' cannot share a store: deleting "probe/ab/cd/abcd' . str_repeat('0', 60) . '.jpg" would also remove "probe/ab/cd/abcd'
+            . str_repeat('0', 60) . '.bin", the same content stored under another extension',
+        );
+    }
+
+    /**
+     * The variant without an extension is probed even when the other one is
+     * skipped: here every extension becomes `jpg`, so `bin` gives the same
+     * key, and the bare name is what the broad set takes.
+     */
+    public function theBareNameIsProbedWhenAnotherExtensionGivesTheSameKey(): void
+    {
+        $keys = new class implements ContentAddressedKeyGeneratorInterface {
+            #[Override]
+            public function generate(string $scope, string $sha256, ?string $extension = null): string
+            {
+                return (new FlatSha256KeyGenerator())->generate($scope, $sha256, $extension === null ? null : 'jpg');
+            }
+        };
+
+        Assert::string((string) LayoutCompatibility::contentKeysProblem($keys, $this->broadFlatLayout()))
+            ->contains('.jpg" would also remove "probe/ab/cd/abcd' . str_repeat('0', 60) . '", the same content');
+    }
+
+    /**
+     * And when the generator refuses the other extension outright.
+     */
+    public function theBareNameIsProbedWhenAnotherExtensionIsRefused(): void
+    {
+        $keys = new class implements ContentAddressedKeyGeneratorInterface {
+            #[Override]
+            public function generate(string $scope, string $sha256, ?string $extension = null): string
+            {
+                if ($extension === 'bin') {
+                    throw new InvalidArgumentException('no bin here');
+                }
+
+                return (new FlatSha256KeyGenerator())->generate($scope, $sha256, $extension);
+            }
+        };
+
+        Assert::string((string) LayoutCompatibility::contentKeysProblem($keys, $this->broadFlatLayout()))
+            ->contains('.jpg" would also remove "probe/ab/cd/abcd' . str_repeat('0', 60) . '", the same content');
+    }
+
+    /**
+     * One direction is enough: the set of the `jpg` is sound here, the set of
+     * the other variant takes the `jpg`.
+     */
+    #[DataProvider('oneWayProvider')]
+    public function aLayoutThatTakesTheOtherExtensionOneWayOnlyIsAProblem(bool $broadForJpg): void
+    {
+        $layout = new readonly class ($broadForJpg, $this->broadFlatLayout()) implements ObjectLayoutInterface {
+            public function __construct(private bool $broadForJpg, private ObjectLayoutInterface $broad) {}
+
+            #[Override]
+            public function derivativePath(File $file, DerivativeDescriptor $derivative): string
+            {
+                return (new FlatSiblingLayout())->derivativePath($file, $derivative);
+            }
+
+            #[Override]
+            public function ownerOf(StoredObjectId $object): string
+            {
+                return (new FlatSiblingLayout())->ownerOf($object);
+            }
+
+            #[Override]
+            public function deletion(StoredObjectId $object): ObjectSet
+            {
+                return str_ends_with($object->relativePath, '.jpg') === $this->broadForJpg
+                    ? $this->broad->deletion($object)
+                    : (new FlatSiblingLayout())->deletion($object);
+            }
+        };
+
+        Assert::string((string) LayoutCompatibility::contentKeysProblem(new FlatSha256KeyGenerator(), $layout))
+            ->contains('the same content stored under another extension');
+    }
+
+    public static function oneWayProvider(): iterable
+    {
+        yield 'the first takes the other' => [true];
+        yield 'the other takes the first' => [false];
+    }
+
+    /**
+     * A generator that ignores the extension gives one key for both: nothing
+     * to compare, and no problem.
+     */
+    public function aGeneratorIgnoringTheExtensionIsNotProbedForIt(): void
+    {
+        Assert::null(LayoutCompatibility::contentKeysProblem(new Sha256KeyGenerator(), new DirectoryLayout()));
     }
 
     public function aLayoutGivingTwoFilesOneDerivativeIsAProblem(): void
@@ -311,6 +421,34 @@ final class LayoutCompatibilityTest
     {
         Assert::null(LayoutCompatibility::pathsProblem(new RandomPathGenerator(), new DirectoryLayout(), new Psr17Factory()));
         Assert::null(LayoutCompatibility::pathsProblem(new RandomPathGenerator(), $this->bucketLayout(), new Psr17Factory()));
+    }
+
+    /**
+     * The flat layout as it deleted until 0.10.1: every `<base>.<anything>`.
+     */
+    private function broadFlatLayout(): ObjectLayoutInterface
+    {
+        return new class implements ObjectLayoutInterface {
+            #[Override]
+            public function derivativePath(File $file, DerivativeDescriptor $derivative): string
+            {
+                return (new FlatSiblingLayout())->derivativePath($file, $derivative);
+            }
+
+            #[Override]
+            public function ownerOf(StoredObjectId $object): string
+            {
+                return (new FlatSiblingLayout())->ownerOf($object);
+            }
+
+            #[Override]
+            public function deletion(StoredObjectId $object): ObjectSet
+            {
+                $name = basename($object->relativePath);
+
+                return ObjectSet::siblings(\dirname($object->relativePath), strstr($name, '.', before_needle: true) ?: $name);
+            }
+        };
     }
 
     private function bucketLayout(): ObjectLayoutInterface

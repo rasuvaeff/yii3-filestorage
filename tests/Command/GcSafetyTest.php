@@ -703,6 +703,28 @@ final class GcSafetyTest
         Assert::same($paths, ['b/ab/cd/' . $hash . '-s.webp', $file->relativePath]);
     }
 
+    /**
+     * The same bytes under two extensions are two blobs with one base. The
+     * flat layout counted them as one file, so collecting the first deleted
+     * the second while its row and its ledger record lived on.
+     */
+    public function collectingAFlatBlobLeavesTheSameHashUnderAnotherExtension(): void
+    {
+        $flat = new InMemoryStore('flat', $this->factory, $this->clock, new FlatSiblingLayout());
+        $hash = hash('sha256', 'same bytes');
+        $released = $this->sharedRow('as-jpg', 'docs', 'same bytes', $flat, 'b/ab/cd/' . $hash . '.jpg');
+        $kept = $this->sharedRow('as-bin', 'docs', 'same bytes', $flat, 'b/ab/cd/' . $hash . '.bin');
+        $this->ledger->releaseFile('as-jpg', $this->clock->now());
+        $this->clock->advance(new DateInterval('PT2H'));
+
+        $this->run(['--apply' => true], ledger: $this->ledger, stores: new StoreRegistry([$flat]));
+
+        Assert::null($this->ledger->find(BlobId::create('flat', $released->relativePath)));
+        Assert::null($flat->bytesAt($released->relativePath));
+        Assert::same($flat->bytesAt($kept->relativePath), 'same bytes');
+        Assert::instanceOf($this->repository->find('as-bin'), File::class);
+    }
+
     public function aBlobKeptForTheApplicationDoesNotStopTheCollection(): void
     {
         [$kept] = $this->scheduledBlob('a', 'kept bytes');

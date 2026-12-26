@@ -552,7 +552,11 @@ A store may instead be configured **once, before it holds data**, with
 `blobs/ab/cd/<sha>.<ext>` (`Path\FlatSha256KeyGenerator`), with derivatives
 beside the original as `<sha>-<name>.<ext>`. `delete()` then removes the
 original and every `<sha>-*` sibling; a base must not contain `-` or `.`, and a
-file whose name does not fit is refused rather than guessed at. The layout is
+file whose name does not fit is refused rather than guessed at. The same bytes
+stored under another extension (`<sha>.jpg` and `<sha>.bin`) are two files:
+deleting one leaves the other. Their derivatives are named by the base alone,
+so the two share them, and deleting either removes them; they are generated
+again on demand. The layout is
 chosen per store through its constructor (`layout:`), and `StoreInterface::layout()`
 tells `gc` and derivative writers which one is in force. `DirectoryLayout`
 refuses a flat key outright (see *Deduplication contracts*).

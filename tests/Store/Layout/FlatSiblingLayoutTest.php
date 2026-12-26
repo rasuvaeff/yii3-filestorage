@@ -68,13 +68,32 @@ final class FlatSiblingLayoutTest
         Assert::false($set->isTree());
         Assert::same($set->path, 'blobs/ab/cd/abc');
         Assert::same($set->base, 'abc');
+        Assert::true($set->contains('blobs/ab/cd/abc.jpg'));
         Assert::true($set->contains('blobs/ab/cd/abc-m.webp'));
         Assert::false($set->contains('blobs/ab/cd/abcd.jpg'));
     }
 
+    /**
+     * The same bytes stored under two extensions are two files with one base.
+     */
+    public function deletingAFileLeavesTheSameBaseUnderAnotherExtension(): void
+    {
+        $layout = new FlatSiblingLayout();
+        $jpg = $layout->deletion(new StoredObjectId('blobs/ab/cd/abc.jpg'));
+        $bare = $layout->deletion(new StoredObjectId('blobs/ab/cd/abc'));
+
+        Assert::false($jpg->contains('blobs/ab/cd/abc.bin'));
+        Assert::false($jpg->contains('blobs/ab/cd/abc'));
+        Assert::true($bare->contains('blobs/ab/cd/abc'));
+        Assert::false($bare->contains('blobs/ab/cd/abc.jpg'));
+    }
+
     public function deletingAnObjectWithoutExtensionWorks(): void
     {
-        Assert::same((new FlatSiblingLayout())->deletion(new StoredObjectId('abc'))->path, 'abc');
+        $set = (new FlatSiblingLayout())->deletion(new StoredObjectId('abc'));
+
+        Assert::same($set->path, 'abc');
+        Assert::same($set->file, 'abc');
     }
 
     #[DataProvider('ambiguousNameProvider')]

@@ -16,9 +16,15 @@ use Rasuvaeff\Yii3Filestorage\Store\StoredObjectId;
  *
  * - **tree:** the object at `path`, or everything under `path/` when it is a
  *   directory. What {@see DirectoryLayout} removes for a file.
+ * - **file with derivatives:** the one file `directory/base.<ext>` (or
+ *   `directory/base` for a name without an extension) and the objects beside
+ *   it named `base-<anything>`. What {@see FlatSiblingLayout} removes for a
+ *   file. Another file with the same base and a different extension is not a
+ *   member: under a content-addressed generator that is the same bytes stored
+ *   as another blob.
  * - **siblings:** the objects directly inside `directory` named `base`,
- *   `base.<anything>` or `base-<anything>`. What {@see FlatSiblingLayout}
- *   removes for a file.
+ *   `base.<anything>` or `base-<anything>`. Broader than any one file; kept
+ *   for layouts written against 0.10.0.
  *
  * @api
  */
@@ -26,13 +32,17 @@ final readonly class ObjectSet
 {
     private const string BASE_PATTERN = '/^[A-Za-z0-9_]+\z/';
 
+    private const string EXTENSION_PATTERN = '/^[A-Za-z0-9]+\z/';
+
     /**
-     * @param non-empty-string $path For a tree, the root; for siblings, `directory/base`.
-     * @param string|null $base Null for a tree; validated by {@see self::siblings()}.
+     * @param non-empty-string $path For a tree, the root; otherwise `directory/base`.
+     * @param string|null $base Null for a tree; validated by the named constructors.
+     * @param non-empty-string|null $file The one file a set of a file with its derivatives is about; null otherwise.
      */
     private function __construct(
         public string $path,
         public ?string $base,
+        public ?string $file = null,
     ) {}
 
     public static function tree(StoredObjectId $root): self
@@ -54,6 +64,22 @@ final readonly class ObjectSet
         $path = $directory === null || $directory === '' ? $base : $directory . '/' . $base;
 
         return new self((new StoredObjectId($path))->relativePath, $base);
+    }
+
+    /**
+     * @param string|null $extension Without the dot; null for a file named `base` alone.
+     *
+     * @throws InvalidArgumentException When the base could be confused with a derivative's suffix, or the
+     *                                  extension could name another file.
+     */
+    public static function fileWithDerivatives(?string $directory, string $base, ?string $extension): self
+    {
+        $siblings = self::siblings($directory, $base);
+        if ($extension !== null && preg_match(self::EXTENSION_PATTERN, $extension) !== 1) {
+            throw new InvalidArgumentException("Invalid extension \"{$extension}\": only letters and digits");
+        }
+
+        return new self($siblings->path, $base, $extension === null ? $siblings->path : $siblings->path . '.' . $extension);
     }
 
     public function isTree(): bool
@@ -84,15 +110,17 @@ final readonly class ObjectSet
             return $relativePath === $this->path || str_starts_with($relativePath, $this->path . '/');
         }
 
-        if ($relativePath === $this->path) {
+        if ($relativePath === ($this->file ?? $this->path)) {
             return true;
         }
-        if (!str_starts_with($relativePath, $this->path)) {
+        if ($relativePath === $this->path || !str_starts_with($relativePath, $this->path)) {
             return false;
         }
 
         $rest = substr($relativePath, \strlen($this->path));
 
-        return ($rest[0] === '.' || $rest[0] === '-') && !str_contains($rest, '/');
+        // A file with its derivatives: only the `-` suffixes join the file
+        // itself. `base.<other>` is another file with the same base.
+        return ($rest[0] === '-' || ($this->file === null && $rest[0] === '.')) && !str_contains($rest, '/');
     }
 }

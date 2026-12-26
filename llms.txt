@@ -201,8 +201,11 @@ one inventory entry (path: `$id->relativePath`). Null time = never an orphan.
 `QuarantinedObject(string $token, list<StoredObjectId> $objects)` — token
 `<10-digit unix time>-<16 hex>` (a per-process sequence, then random: one
 process's tokens sort in issue order), `$quarantinedAt` from it; `newToken(DateTimeImmutable)`.
-`Layout\ObjectSet::tree(StoredObjectId)` / `::siblings(?string $dir, string $base)` —
-what one deletion removes; `contains(string $path)`.
+`Layout\ObjectSet::tree(StoredObjectId)` /
+`::fileWithDerivatives(?string $dir, string $base, ?string $extension)` — what one deletion
+removes; `contains(string $path)`. The second is `base.<ext>` plus `base-*`: `base.<other>` is
+another file and is not a member. `::siblings(?string $dir, string $base)` (`base`, `base.*`,
+`base-*`) is broader than any one file; do not use it for a deletion.
 
 ```php
 interface ObjectLayoutInterface {
