@@ -172,6 +172,15 @@ final class SharedQuarantineTest
         Assert::null(SharedQuarantine::problem(new StoreRegistry([$plain, new InMemoryStore('a', $this->factory)])));
     }
 
+    public function theStoresAfterOneWithoutMaintenanceAreStillCompared(): void
+    {
+        $plain = Understudy::for(StoreInterface::class);
+        when(static fn(): string => $plain->name())->returns('plain');
+        $stores = new StoreRegistry([$plain, $this->local('a', $this->base . '/q'), $this->local('b', $this->base . '/q')]);
+
+        Assert::string((string) SharedQuarantine::problem($stores))->contains('Stores "a" and "b" share the quarantine directory');
+    }
+
     public function aLocalStoreWithoutAQuarantineIsSound(): void
     {
         $stores = new StoreRegistry([

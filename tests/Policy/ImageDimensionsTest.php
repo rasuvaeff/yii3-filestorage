@@ -566,6 +566,9 @@ final class ImageDimensionsTest
             [500, 400],
         ];
         yield 'of two equal areas the first' => [Ico::of([[4, 1, Ico::png(4, 1)], [2, 2, Ico::png(2, 2)]]), [4, 1]];
+        // Largest by area, width times height, whatever the shapes.
+        yield 'a wide image after a tall one' => [Ico::of([[1, 100, Ico::png(1, 100)], [20, 6, Ico::png(20, 6)]]), [20, 6]];
+        yield 'a tall image after a wide one' => [Ico::of([[100, 1, Ico::png(100, 1)], [6, 20, Ico::png(6, 20)]]), [6, 20]];
         yield 'a cursor' => [Ico::of([[32, 32, Ico::png(32, 32)]], type: 2), [32, 32]];
         yield 'a bitmap one row high' => [Ico::of([[1, 1, pack('VVV', 40, 7, 1) . str_repeat("\x00", 28)]]), [7, 1]];
         yield 'a bitmap stored top down' => [
@@ -588,9 +591,22 @@ final class ImageDimensionsTest
         yield 'an image cut short' => [pack('vvv', 0, 1, 1) . $entry(24, 22) . substr(Ico::png(8, 8), 0, 20)];
         yield 'neither a PNG nor a bitmap' => [Ico::of([[1, 1, str_repeat('x', 40)]])];
         yield 'a bitmap header of an unknown size' => [Ico::of([[1, 1, Ico::bitmap(8, 8, headerSize: 16)]])];
-        yield 'a PNG without its header chunk' => [Ico::of([[1, 1, "\x89PNG\r\n\x1a\n" . pack('N', 13) . 'IDAT' . str_repeat("\x00", 13)]])];
+        yield 'a PNG without its header chunk' => [
+            Ico::of([[1, 1, "\x89PNG\r\n\x1a\n" . pack('N', 13) . 'IDAT' . pack('NN', 8, 8) . str_repeat("\x00", 5)]]),
+        ];
         yield 'a PNG of no width' => [Ico::of([[1, 1, Ico::png(0, 8)]])];
+        yield 'a PNG of no height' => [Ico::of([[1, 1, Ico::png(8, 0)]])];
+        yield 'a bitmap of no width' => [Ico::of([[1, 1, Ico::bitmap(0, 8)]])];
         yield 'a bitmap of no height' => [Ico::of([[1, 1, Ico::bitmap(8, 0)]])];
+        yield 'a bitmap cut short' => [Ico::of([[1, 1, substr(Ico::bitmap(8, 8), 0, 20)]])];
+        // The second entry reads as a bitmap header of its own — 40 bytes, 1000
+        // wide — and the first entry points at it.
+        yield 'an image that is a directory entry' => [
+            pack('vvv', 0, 1, 2)
+                . pack('CCCCvvVV', 1, 1, 0, 0, 1, 32, 24, 22)
+                . pack('CCCCvvVV', 40, 0, 0, 0, 1000, 0, 2000, 38)
+                . Ico::png(8, 8),
+        ];
         yield 'a bitmap of negative width' => [Ico::of([[1, 1, pack('VVV', 40, 0xFFFFFFFF, 16) . str_repeat("\x00", 28)]])];
         yield 'one readable image and one that is not' => [
             Ico::of([[8, 8, Ico::png(8, 8)], [1, 1, str_repeat('x', 40)]]),
