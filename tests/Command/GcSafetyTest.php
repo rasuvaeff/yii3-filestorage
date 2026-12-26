@@ -212,6 +212,54 @@ final class GcSafetyTest
     }
 
     /**
+     * Where the application owns references, a row is released on the word of
+     * its checker, and a shared row's bytes are a blob. Purged at once, they
+     * were the one kind of released file a wrong checker lost for good: a
+     * unique object of the same group stayed restorable for the retention.
+     */
+    public function aCollectedBlobStaysRestorableWhereTheApplicationOwnsReferences(): void
+    {
+        [$file, $blob] = $this->scheduledBlob();
+        $this->store->corrupt($file->directory() . '/thumb.webp', 'thumb');
+
+        $json = $this->json(['--apply' => true], ledger: $this->ledger, references: new ListReferenceChecker());
+
+        Assert::same($json['blobsCollected'], 1);
+        Assert::null($this->ledger->find($blob));
+        Assert::same($this->store->paths(), []);
+        Assert::true($this->store->isQuarantined($file->relativePath));
+        Assert::true($this->store->isQuarantined($file->directory() . '/thumb.webp'));
+
+        // referenced again within the retention: back at once, derivatives too
+        $this->clock->advance(new DateInterval('P6D'));
+        $again = $this->json(
+            ['--apply' => true],
+            ledger: $this->ledger,
+            references: new ListReferenceChecker(['memory:' . $file->relativePath]),
+        );
+
+        Assert::same($again['quarantine'], ['restored' => 1, 'purged' => 0, 'kept' => 0, 'failed' => 0]);
+        Assert::same($this->store->bytesAt($file->relativePath), 'shared bytes');
+        Assert::same($this->store->bytesAt($file->directory() . '/thumb.webp'), 'thumb');
+    }
+
+    public function aCollectedBlobNobodyReferencesIsPurgedAfterTheRetention(): void
+    {
+        [$file] = $this->scheduledBlob();
+        $this->run(['--apply' => true], ledger: $this->ledger, references: new ListReferenceChecker());
+
+        $this->clock->advance(new DateInterval('P6D'));
+        $kept = $this->json(['--apply' => true], ledger: $this->ledger, references: new ListReferenceChecker());
+        $this->clock->advance(new DateInterval('P2D'));
+        $purged = $this->json(['--apply' => true], ledger: $this->ledger, references: new ListReferenceChecker());
+
+        Assert::same($kept['quarantine'], ['restored' => 0, 'purged' => 0, 'kept' => 1, 'failed' => 0]);
+        Assert::same($purged['quarantine'], ['restored' => 0, 'purged' => 1, 'kept' => 0, 'failed' => 0]);
+        Assert::false($this->store->isQuarantined($file->relativePath));
+        Assert::same($this->store->paths(), []);
+    }
+
+    /**
      * A collector that crashed between quarantine and commit leaves the blob
      * in `deleting` with an expired lease and its bytes in the quarantine.
      * The next run puts them back first; collecting them again is then an

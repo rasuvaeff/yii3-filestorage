@@ -801,6 +801,16 @@ final class GcCommand extends Command
             }
 
             $collected++;
+
+            // Where the application owns references, a row released by a
+            // checker that was wrong is the mistake the retention exists for,
+            // and a blob is where such a row's bytes end up. The entry stays:
+            // the quarantine sweep restores it as soon as it is referenced
+            // again and purges it once the retention has passed.
+            if ($this->references instanceof ReferenceCheckerInterface) {
+                continue;
+            }
+
             if ($entry instanceof QuarantinedObject) {
                 try {
                     $store->purge($entry);
