@@ -23,11 +23,17 @@ use Rasuvaeff\Yii3Filestorage\Store\StoredObjectId;
  * otherwise deleting `foo-bar.jpg` would take `foo.jpg` and its previews with
  * it.
  *
+ * Deleting a file removes that file and its `<base>-*` derivatives. Another
+ * file with the same base and a different extension stays: the same bytes
+ * stored under two extensions are two blobs, each with its own row. The
+ * derivatives are named by the base alone, so the two share them, and
+ * collecting either removes them; they are generated again on demand.
+ *
  * @api
  */
 final readonly class FlatSiblingLayout implements ObjectLayoutInterface
 {
-    private const string NAME_PATTERN = '/^([A-Za-z0-9_]+)(?:\.[A-Za-z0-9]+)?\z/';
+    private const string NAME_PATTERN = '/^([A-Za-z0-9_]+)(?:\.([A-Za-z0-9]+))?\z/';
 
     #[Override]
     public function derivativePath(File $file, DerivativeDescriptor $derivative): string
@@ -58,13 +64,13 @@ final readonly class FlatSiblingLayout implements ObjectLayoutInterface
     #[Override]
     public function deletion(StoredObjectId $object): ObjectSet
     {
-        [$directory, $base] = $this->split($object->relativePath);
+        [$directory, $base, $extension] = $this->split($object->relativePath);
 
-        return ObjectSet::siblings($directory, $base);
+        return ObjectSet::fileWithDerivatives($directory, $base, $extension);
     }
 
     /**
-     * @return array{non-empty-string|null, non-empty-string}
+     * @return array{non-empty-string|null, non-empty-string, non-empty-string|null}
      *
      * @throws InvalidArgumentException
      */
@@ -83,6 +89,8 @@ final readonly class FlatSiblingLayout implements ObjectLayoutInterface
         $base = $matches[1];
         \assert($base !== '');
 
-        return [$directory === '' ? null : $directory, $base];
+        $extension = $matches[2] ?? null;
+
+        return [$directory === '' ? null : $directory, $base, $extension === '' ? null : $extension];
     }
 }

@@ -122,7 +122,12 @@ comes from the detected media type through `ExtensionMap`; unknown is
 became a strategy — `tests/Store/DirectoryLayoutRegressionTest` was written
 against the 0.8.4 code and must never be edited to follow a change.
 `FlatSiblingLayout` (`<base>.<ext>`, derivatives `<base>-<name>.<ext>`, `delete()`
-removes the original and every `<base>-*`) is chosen once per store, before it
+removes the original and every `<base>-*`, and **nothing else**: `<base>.<other>`
+is the same bytes stored as another blob with its own row, and until 0.10.1
+collecting one deleted the other for good — `ObjectSet::fileWithDerivatives()`
+is the set, the broad `ObjectSet::siblings()` must not come back into a
+deletion, and `LayoutCompatibility` probes one digest under two extensions) is
+chosen once per store, before it
 holds data; it refuses a file whose name is not `<base>[.<ext>]` with a base of
 `[A-Za-z0-9_]`, because a dash or dot in the base would make `foo-bar.jpg` a
 derivative of `foo.jpg`.

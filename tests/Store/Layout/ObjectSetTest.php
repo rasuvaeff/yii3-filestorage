@@ -61,6 +61,83 @@ final class ObjectSetTest
         yield 'another directory' => ['blobs/ab/ce/abc123.jpg', false];
     }
 
+    /**
+     * Two blobs with one hash and different extensions share a base. The set
+     * of one must not hold the other: collecting `<sha>.jpg` used to delete a
+     * live `<sha>.bin`.
+     */
+    #[DataProvider('fileWithDerivativesProvider')]
+    public function aFileWithItsDerivativesIsThatFileAndTheDashSuffixes(string $path, bool $member): void
+    {
+        $set = ObjectSet::fileWithDerivatives('blobs/ab/cd', 'abc123', 'jpg');
+
+        Assert::false($set->isTree());
+        Assert::same($set->base, 'abc123');
+        Assert::same($set->path, 'blobs/ab/cd/abc123');
+        Assert::same($set->file, 'blobs/ab/cd/abc123.jpg');
+        Assert::same($set->directory(), 'blobs/ab/cd');
+        Assert::same($set->contains($path), $member);
+    }
+
+    public static function fileWithDerivativesProvider(): iterable
+    {
+        yield 'the file itself' => ['blobs/ab/cd/abc123.jpg', true];
+        yield 'a derivative' => ['blobs/ab/cd/abc123-s-v1.webp', true];
+        yield 'the same base under another extension' => ['blobs/ab/cd/abc123.bin', false];
+        yield 'the same base with a longer extension' => ['blobs/ab/cd/abc123.jpgx', false];
+        yield 'the bare base' => ['blobs/ab/cd/abc123', false];
+        yield 'a longer base' => ['blobs/ab/cd/abc1234.jpg', false];
+        yield 'a nested derivative' => ['blobs/ab/cd/abc123-d/x.webp', false];
+        yield 'another directory' => ['blobs/ab/ce/abc123.jpg', false];
+    }
+
+    public function aFileWithoutAnExtensionIsTheBareBaseAndTheDashSuffixes(): void
+    {
+        $set = ObjectSet::fileWithDerivatives(null, 'abc', null);
+
+        Assert::same($set->file, 'abc');
+        Assert::null($set->directory());
+        Assert::true($set->contains('abc'));
+        Assert::true($set->contains('abc-s.webp'));
+        Assert::false($set->contains('abc.jpg'));
+        Assert::same(ObjectSet::fileWithDerivatives('', 'abc', 'jpg')->file, 'abc.jpg');
+    }
+
+    #[DataProvider('ambiguousBaseProvider')]
+    public function anAmbiguousBaseOfAFileIsRejected(string $base): void
+    {
+        Expect::exception(InvalidArgumentException::class)->withMessageContaining(
+            "Invalid sibling base \"{$base}\": only letters, digits and underscores keep it unambiguous",
+        );
+
+        ObjectSet::fileWithDerivatives('d', $base, 'jpg');
+    }
+
+    #[DataProvider('invalidExtensionProvider')]
+    public function anExtensionThatCouldHideAnotherFileIsRejected(string $extension): void
+    {
+        Expect::exception(InvalidArgumentException::class)->withMessageContaining(
+            "Invalid extension \"{$extension}\": only letters and digits",
+        );
+
+        ObjectSet::fileWithDerivatives('d', 'abc', $extension);
+    }
+
+    public static function invalidExtensionProvider(): iterable
+    {
+        yield 'empty' => [''];
+        yield 'a second dot' => ['tar.gz'];
+        yield 'a dash' => ['j-pg'];
+        yield 'a slash' => ['a/b'];
+        yield 'trailing newline' => ["jpg\n"];
+    }
+
+    public function aTreeAndTheBroadSiblingsNameNoFile(): void
+    {
+        Assert::null(ObjectSet::tree(new StoredObjectId('docs/ab/key'))->file);
+        Assert::null(ObjectSet::siblings('d', 'abc')->file);
+    }
+
     public function siblingsAtTheRootHaveNoDirectory(): void
     {
         $set = ObjectSet::siblings(null, 'abc');

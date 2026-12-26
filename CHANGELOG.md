@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.10.1 — 2026-12-26
+
+- **Fixed (data loss):** under `FlatSiblingLayout`, collecting a file deleted every other file with the same base and a different extension. With `FlatSha256KeyGenerator` that is the same content stored as a second blob (`<sha>.jpg` and `<sha>.bin`): `filestorage:gc` collecting one removed the other for good, while its row and its ledger record stayed. A deletion now takes the file and its `<base>-*` derivatives only. Two such blobs share their derivatives by name, so collecting either removes them; they are generated again on demand.
+- **Added:** `ObjectSet::fileWithDerivatives()` and the property `ObjectSet::$file`. `ObjectSet::siblings()` is unchanged and broader than any one file: a layout of your own that passes it to a deletion has the same defect.
+- `LayoutCompatibility::contentKeysProblem()` (and so the factory, the DI definitions and `filestorage:check`) refuses a layout that would delete one digest stored under another extension.
+
 ## 0.10.0 — 2026-11-28
 
 Pre-1.0 fix wave from the 1.0 review (2026-11-27, #50). The family moves to
