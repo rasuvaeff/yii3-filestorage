@@ -87,8 +87,6 @@ final readonly class QuarantinedObject
      * digits can spell a number past the largest integer, which is no moment
      * at all: a directory named so by hand used to end the whole run with a
      * date exception.
-     *
-     * @return numeric-string|null
      */
     private static function secondsOf(string $candidate): ?string
     {

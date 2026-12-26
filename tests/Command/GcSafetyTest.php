@@ -1267,7 +1267,7 @@ final class GcSafetyTest
         $store->refuseEntriesHolding($file->relativePath);
         $failing = new InterleavingRepository($this->repository);
         $failing->failDeletesWith(new \RuntimeException('database is gone'));
-        $tester = $this->tester(references: new ListReferenceChecker(), repository: $failing, stores: new StoreRegistry([$store]));
+        $tester = $this->tester(references: new ListReferenceChecker(), stores: new StoreRegistry([$store]), repository: $failing);
 
         try {
             $tester->execute(['--apply' => true]);

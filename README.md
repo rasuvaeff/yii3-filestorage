@@ -361,10 +361,14 @@ scan is refused (Pillow would measure the last one). A GIF is walked block by bl
 every frame carries its own size, and one that does not fit inside the logical
 screen is refused — a 1×1 screen around an 8000×8000 frame is the GIF bomb. A
 TIFF is measured from its directory chain wherever the writer put it (the
-largest page counts, a directory without dimensions is skipped; BigTIFF is not measured). A JPEG, PNG, GIF, WebP or TIFF
+largest page counts, a tag written twice counts by its largest value, a
+directory without dimensions is skipped; BigTIFF is not measured). An ICO or
+CUR is measured by the images it holds — the PNG or bitmap header behind every
+directory entry, the largest counts — never by the one-byte sizes its
+directory claims. A JPEG, PNG, GIF, WebP, TIFF or ICO
 whose dimensions cannot be established is **refused** while `maxPixels > 0` —
 a hidden header is how a decompression bomb gets past a fixed window. Every
-other raster format (AVIF, HEIC, BMP, ICO…) is measured from its first 256 KiB
+other raster format (AVIF, HEIC, BMP…) is measured from its first 256 KiB
 only, and passes unmeasured when its size is not found there, unless
 `requireImageDimensions` is on — set it, or an allow-list without such
 formats, on groups whose files reach an image decoder.
@@ -450,6 +454,13 @@ why compensation may safely delete what it just wrote. Content-addressed
 sharing is a different lifecycle and lives in `rasuvaeff/yii3-filestorage-db` —
 but the contracts it coordinates are declared here, so a consumer can implement
 or fake them without depending on the database package.
+
+Where a `BlobLedgerInterface` is bound, the plain `Storage` is still reachable
+by its class name, and its `remove()` deletes the object outright. So it asks
+the ledger first and refuses, with a `RemoveException`, a file whose path the
+ledger knows: those bytes may belong to other rows as well, and only the
+deduplicating storage can give up one reference. Remove through whatever is
+bound as `StorageInterface`.
 
 | Type | Role |
 |---|---|
@@ -697,7 +708,7 @@ Assert::same($store->bytesAt($file->relativePath), 'hello');
 
 | Boundary | Rule |
 |---|---|
-| Media type | Only `finfo` output is authoritative. The client-supplied type is kept for diagnostics and never reaches a policy, a path, or a response header |
+| Media type | Only `finfo` output is authoritative. The client-supplied type is kept for diagnostics and never reaches a policy, a path, or a response header. A body that stalls inside the sniff window (an empty read before its end) is a `StoreException` and writes nothing: the type of the fragment that did arrive is not the type of the file |
 | Paths | Always generated, never taken from a request. `StoredObjectId` rejects `..`, NUL, backslashes and absolute paths; local stores re-check containment with `realpath()` after resolving, so a planted symlink cannot read outside the root |
 | Original filename | Metadata only. It never enters a path; `Upload` looks at its first 4 KiB only (plus the extension), removes control characters, bidi and other invisible format characters (except the zero-width joiner and non-joiner) and line/paragraph separators, and cuts it to 255 characters |
 | Ingress size | A non-seekable upload is spooled with a finite cap; stores enforce the group's `maxBytes` *while copying* and remove partial output |
@@ -722,7 +733,7 @@ re-encode if the files will be served publicly.
 
 | Command | Does |
 |---|---|
-| `filestorage:check` | Reports wiring, per-store layout and capabilities, tenancy and per-group rules; fails on an unsafe delivery combination, on tenant mode with no scoped resolver, and on a path generator that the store's layout cannot delete one by one; warns about a content-key generator the layout cannot delete one by one (on every store: only `-db` knows which store deduplication writes to, and its factory refuses the pair); warns about a `PublicFileSystemStore` owning its whole root or with no `webRoot`, about a content-key generator that ignores the tenant while a scope provider is bound, and about an application-owned group with no reference checker. Stores that are publicly readable list the `public` capability |
+| `filestorage:check` | Reports wiring, per-store layout and capabilities, tenancy and per-group rules; fails on an unsafe delivery combination, on tenant mode with no scoped resolver, on two stores that share one quarantine, and on a path generator that the store's layout cannot delete one by one; warns about a content-key generator the layout cannot delete one by one (on every store: only `-db` knows which store deduplication writes to, and its factory refuses the pair); warns about a `PublicFileSystemStore` owning its whole root or with no `webRoot`, about a content-key generator that ignores the tenant while a scope provider is bound, and about an application-owned group with no reference checker. Stores that are publicly readable list the `public` capability |
 | `filestorage:stat` | Counts and sizes by group, plus how much sharing has saved (physical figures withheld under tenancy) |
 | `filestorage:verify` | Reports rows whose object is missing; `--deep` re-reads each one and compares its hash — `corrupt` for wrong bytes or length, `unreadable` for a read cut short before EOF |
 | `filestorage:backfill-hash` | Fills in `contentHash` on rows written before integrity hashing was on; a read cut short, or one whose length differs from the row, writes nothing |
@@ -788,16 +799,17 @@ finishing what earlier runs left there. Without a quarantine
 |---|---|
 | A shared blob is purged only after `completeDeletion()` succeeds; if it is refused, the bytes go back and a writer's re-publication of them is kept | A collector paused past its lease used to delete bytes a writer had re-published meanwhile |
 | An orphan is a candidate only when it is older than `--min-age` (default `PT1H`) *measured from the moment its page's rows were looked up*, and an object without a timestamp never is | An upload between publishing its bytes and saving its row, or committed while the walk was elsewhere, used to lose its bytes. `--orphans --apply` no longer needs uploads stopped, as long as publication-to-row stays under `--min-age` |
-| Orphans and released application-owned files stay in the quarantine for `--retention` (default `P7D`); blob deletions the ledger committed are purged at once | A mistaken sweep is reversible for a week. The quarantine must be outside anything the web server serves: the store checks its root, `PublicFileSystemStore(webRoot:)` the document root |
+| `gc` refuses to run, dry run included, when two stores share a quarantine: two local stores over one `quarantinePath`, or two stores of any kind that list the same entry | An entry does not say which store it came from. Each store swept the other's entries by its own rows, and purged the one a row of the other store referenced again |
+| Orphans and released application-owned files stay in the quarantine for `--retention` (default `P7D`); blob deletions the ledger committed are purged at once — unless a `ReferenceCheckerInterface` is bound: then a collected blob stays for the retention as well, and comes back as soon as it is referenced again | A mistaken sweep is reversible for a week. The quarantine must be outside anything the web server serves: the store checks its root, `PublicFileSystemStore(webRoot:)` the document root |
 | An entry the ledger still knows is put back, unless another collector holds a live lease on it | Recovery of a collector that crashed between the two phases |
 | Every other entry is checked against the rows (matched through the layout) and the `ReferenceCheckerInterface` on every run, whatever its age; a referenced entry is restored at once, with a warning | A release interrupted between quarantine and row deletion leaves a live row over quarantined bytes — the next run gives them back (and, if nothing references the file, finishes the release); a file released by mistake comes back as soon as it is referenced again |
 | Under a bound `FileScopeProviderInterface` that answers a scope, a quarantine entry is restored when a row matches but never purged (warning) | The rows are one tenant's: a miss proves nothing. Purge from an entry point that leaves the provider unbound, or where it answers no scope (`-db`'s `globalMaintenanceAccess`) |
 | One entry that cannot be restored or purged is skipped and counted (JSON `quarantine.failed`); a failed restore after a refused commit or a failed row deletion is a warning, and the next run restores it — the ledger or the row still points at it | One bad entry used to stop the whole quarantine on every run, and one failed restore ended the run |
 | A quarantine that fails half-way puts back what it already moved | A row whose original was half-quarantined would have lost it to the retention |
-| The orphan inventory never contains hidden entries, and only the `ownedPrefixes` subtrees when the store declares them | The root of a public store is often shared with the application's own files |
+| The orphan inventory never contains hidden entries or names with a backslash (no path of a store holds one), and only the `ownedPrefixes` subtrees when the store declares them | The root of a public store is often shared with the application's own files |
 | A key the layout refuses is kept and warned about, never deleted with its directory | A flat key under `DirectoryLayout` used to take its whole fan-out bucket with it |
 | Quarantining an orphan removes its emptied key directory (`DirectoryLayout`), never a fan-out directory | One empty `<group>/ab/cd/<key>/` was left per swept orphan |
-| With `--orphans`, once the walk of a store is complete, `.part` files not written to for `--min-age` are removed outright (JSON `abandonedPartials`), within `--limit` | A crash mid-write left them for good — no listing saw them, and a public root served them. Stores opt in through `Store\AbandonedPartialsInterface`; both local stores do |
+| With `--orphans`, once the walk of a store is complete, `.part` files not written to for `--min-age` are removed outright (JSON `abandonedPartials`), within `--limit` | A crash mid-write left them for good — no listing saw them, and a public root served them. Stores opt in through `Store\AbandonedPartialsInterface`; both local stores do. This is the one deletion that skips the quarantine, and a `.part` of another program under a root the store shares looks the same as the store's own: declare `ownedPrefixes` there |
 
 **Cost.** Every run reads the whole quarantine: per page of 500 entries, one row
 lookup, one checker call and one ledger lookup — one call when the ledger

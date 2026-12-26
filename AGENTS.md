@@ -194,8 +194,11 @@ asserting only one half lets the operands be swapped undetected.
   frame header is undetermined (Pillow measures the last one). GIF is walked block by block
   through `Policy\GifReader` (buffered: one stream call per sub-block would be a
   CPU DoS), and a frame outside the logical screen is undetermined (pass 2,
-  N1). TIFF is walked IFD by IFD (N3). While `maxPixels > 0` a
-  JPEG/PNG/GIF/WebP/TIFF whose dimensions cannot be established is refused. Every prefix read goes through
+  N1). TIFF is walked IFD by IFD (N3); a tag written twice counts by its
+  largest value, because readers disagree on which one wins. ICO/CUR is
+  measured by the PNG or bitmap header behind every directory entry, never by
+  the directory's one-byte sizes, which `getimagesize()` trusts. While `maxPixels > 0` a
+  JPEG/PNG/GIF/WebP/TIFF/ICO whose dimensions cannot be established is refused. Every prefix read goes through
   `Stream\StreamReader::readUpTo()`: PSR-7 allows a short `read()`, and one call
   is a fragment (B1).
 - **One active-content list: `Mime\ActiveMediaTypes`, one configured instance.**
@@ -282,6 +285,19 @@ asserting only one half lets the operands be swapped undetected.
   file the inventory lists. The local inventory skips hidden entries and, with
   `ownedPrefixes`, everything outside them — a write outside is refused so no
   object of the store escapes its own sweep (review 1.0 B2).
+- **One quarantine per store.** An entry does not name its store, and every
+  store sweeps what it lists by its own rows. `Store\SharedQuarantine` finds
+  two local stores over one directory and two stores listing the same entry;
+  `gc` refuses the whole run (dry run too) and `check` fails. Do not turn the
+  refusal into a warning: the purge it prevents is not reversible.
+- **The plain `Storage` asks the ledger before `remove()`.** With a
+  `BlobLedgerInterface` bound it refuses a path the ledger knows — it deletes
+  objects outright, and a shared blob has other rows. Core DI passes the
+  ledger when a backend binds one.
+- **A collected blob is purged at once only when no `ReferenceCheckerInterface`
+  is bound.** With one, the entry stays for the retention like every other
+  released file of an application-owned group; the run-start sweep restores it
+  when referenced again.
 - **A quarantine entry is purged only when nothing references it again**
   (rows via the layout, plus the checker — B5), and every entry the ledger does
   not know is checked on *every* run, not only past the retention: a referenced

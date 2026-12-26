@@ -5,6 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+- **Fixed (data loss):** two stores over one quarantine purged each other's entries: an entry does not say which store it came from, and each store swept all of them by its own rows, so an object a row of the other store referenced again was purged instead of restored. `filestorage:gc` now refuses to run (a dry run too) and `filestorage:check` fails when two local stores resolve to one `quarantinePath`, or when two stores of any kind list the same entry. Give every store a quarantine of its own.
+- **Fixed (data loss):** the plain `Storage` — reachable by its class name beside a deduplicating backend — deleted the object of a file whose bytes other rows shared. `Storage` takes an optional `?BlobLedgerInterface $ledger` (core DI passes the bound one), and `remove()` refuses such a file with a `RemoveException` before anything is deleted.
+- **Fixed:** with a `ReferenceCheckerInterface` bound, a collected blob now stays in the quarantine for `--retention` and is restored as soon as it is referenced again. It used to be purged at once: the one kind of released file of an application-owned group that a wrong checker lost for good. Without a checker nothing changes.
+- **Fixed (`maxPixels` bypass):** a TIFF tag written twice was measured by its last value while libtiff reads the first — a `1x1` decoy after the real size hid the image. The largest value counts now.
+- **Fixed (`maxPixels` bypass):** an ICO or CUR was measured by the one-byte sizes of its directory. It is measured by the PNG or bitmap header behind every entry now, the largest counts, and an icon that cannot be measured is refused while `maxPixels > 0`, like the other formats this package parses.
+- **Fixed:** `FinfoMimeTypeDetector` classified the fragment a stalled body had delivered (an empty read before its end), and that type went into the row. It throws a `StoreException` now, and `add()` writes nothing.
+- **Fixed:** a file or directory with a backslash in its name under a store root ended `gc --orphans` on every run; the inventory passes over it. A directory in the quarantine named like a token with a time past the largest integer ended the whole run; it is not an entry.
+
 ## 0.10.1 — 2026-12-26
 
 - **Fixed (data loss):** under `FlatSiblingLayout`, collecting a file deleted every other file with the same base and a different extension. With `FlatSha256KeyGenerator` that is the same content stored as a second blob (`<sha>.jpg` and `<sha>.bin`): `filestorage:gc` collecting one removed the other for good, while its row and its ledger record stayed. A deletion now takes the file and its `<base>-*` derivatives only. Two such blobs share their derivatives by name, so collecting either removes them; they are generated again on demand.
