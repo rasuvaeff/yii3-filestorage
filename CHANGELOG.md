@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## Unreleased
+## 0.10.3 — 2026-12-26
 
 - **Fixed:** an orphaned key with a derivative named after `original.*` (`thumb-v1.webp`) left its directory behind, empty, on every `gc --orphans`: the derivative leaves last, and its name does not say that the directory is a key directory. `FileSystemStore` now remembers, for the length of one run, the key directories whose original it quarantined, and the last file to leave takes the directory along. A derivative that outlives the run still leaves it.
 - Internal: the inventory walk of `FileSystemStore` is its own class, `Store\FileSystem\InventoryWalk`, and the cut that keeps a resumed page from listing everything before its cursor has a test (it had none: the cut is invisible without counting directory listings).
