@@ -4,7 +4,7 @@ DI-native file storage for Yii3. One facade over a swappable physical store and
 a swappable metadata repository. PSR-7 streaming, authoritative MIME detection,
 per-group accept and delivery policies. Namespace `Rasuvaeff\Yii3Filestorage\`.
 
-Status `0.x`: the API may still change. The default path layout and token format are frozen.
+Stable, SemVer from 1.0: `@api`, the default path layout and the token format change only in a major.
 
 ## Install
 

@@ -5,8 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## Unreleased
+## 1.0.0 — 2026-12-27
 
+No API change since 0.11.0: this release starts the SemVer promise.
+
+- **Changed:** `symfony/mime` `^6.4.53 || ^7.4.27 || ^8.1.15` — the older versions have
+  published advisories. They concern e-mail messages; this package uses only the media
+  type table.
 - Documentation: with a public store every group needs a type list, `*`
   included; a thumbnail named `<sha>.jpg-s.webp` is not a derivative under
   `FlatSiblingLayout` and is collected by `gc --orphans` only.

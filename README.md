@@ -17,18 +17,10 @@ that does not accidentally serve an uploaded HTML file from your own origin.
 > Using an AI coding assistant? [llms.txt](llms.txt) contains a compact API reference you can share with the model.
 > Projects using the [llm/skills](https://github.com/roxblnfk/skills) Composer plugin also get this package's agent skill synced into `.agents/skills/` automatically on install.
 
-**Status: `0.x`.** The API may still change while the database and Flysystem
-backends are built against it. The default path layout and the signed-token
-format are already frozen — see [Frozen decisions](#frozen-decisions).
-
-**The road to 1.0.** Already frozen: the directory-per-file layout, the
-`v1.<key>.<expires>.<payload>.<hmac>` token format, the store/repository
-contracts, and the group policy vocabulary — every backend package is built
-against them. What blocks 1.0: the §16 foundation gate of the family plan
-(notably real multi-node concurrency exposure for the blob ledger) and a
-window of production time on the `-db`/`-flysystem` backends. In practice the
-core has been stable since 0.1 — the 0.x is honesty about what *could* change,
-not a forecast that it will.
+**Stable: SemVer from 1.0.** What is marked `@api`, the default path layout and
+the signed-token format change incompatibly only in a major version — see
+[Frozen decisions](#frozen-decisions). All `rasuvaeff/yii3-filestorage-*`
+packages of 1.x require core `^1.0`.
 
 ## Requirements
 
@@ -38,7 +30,7 @@ not a forecast that it will.
 - `psr/http-message` ^2.0, `psr/http-factory` ^1.0 (and a PSR-17 implementation
   in your application, e.g. `nyholm/psr7` or `httpsoft/http-message`)
 - `symfony/console` ^6.4 || ^7.0 || ^8.0
-- `symfony/mime` ^6.4.49 || ^7.4.22 || ^8.1.10
+- `symfony/mime` ^6.4.53 || ^7.4.27 || ^8.1.15
 - `yiisoft/files` ^2.0
 
 ## Installation
