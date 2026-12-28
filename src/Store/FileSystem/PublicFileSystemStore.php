@@ -315,7 +315,7 @@ final readonly class PublicFileSystemStore implements
     private function resolveWebRoot(string $webRoot): string
     {
         $resolved = realpath($webRoot);
-        if ($resolved === false || $resolved === '' || !is_dir($resolved)) {
+        if ($resolved === false || !is_dir($resolved)) {
             throw new InvalidArgumentException("webRoot \"{$webRoot}\" is not an existing directory");
         }
 
