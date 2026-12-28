@@ -174,7 +174,7 @@ final readonly class FileSystemStore implements
         }
 
         $resolved = realpath($rootPath);
-        if ($resolved === false || $resolved === '') {
+        if ($resolved === false) {
             throw new StoreException("Store \"{$name}\" root \"{$rootPath}\" could not be resolved");
         }
 
@@ -1123,7 +1123,7 @@ final readonly class FileSystemStore implements
         }
 
         $resolved = realpath($quarantinePath);
-        if ($resolved === false || $resolved === '') {
+        if ($resolved === false) {
             throw new StoreException("Store \"{$this->name}\" quarantine \"{$quarantinePath}\" could not be resolved");
         }
 
@@ -1222,7 +1222,7 @@ final readonly class FileSystemStore implements
         $candidate = $this->rootPath . '/' . (new StoredObjectId($relativePath))->relativePath;
         $resolved = realpath($candidate);
 
-        if ($resolved === false || $resolved === '' || !$this->isContained($resolved)) {
+        if ($resolved === false || !$this->isContained($resolved)) {
             return null;
         }
 
