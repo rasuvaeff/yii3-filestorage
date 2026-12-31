@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 1.1.1 — 2026-12-31
+
+- **Fixed:** `filestorage:gc` removes the empty directories that a killed run left in a local quarantine. They stayed for
+  good, one tree per killed run; no file was lost. An entry without a file is removed an hour after its last change, so
+  the entry another `gc` is just filling stays (#76).
+
 ## 1.1.0 — 2026-12-31
 
 - **Fixed:** `add()` left a permanent row without its object when the metadata was saved and only the answer of the
