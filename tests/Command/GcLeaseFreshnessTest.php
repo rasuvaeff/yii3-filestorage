@@ -6,7 +6,9 @@ namespace Rasuvaeff\Yii3Filestorage\Tests\Command;
 
 use DateInterval;
 use Nyholm\Psr7\Factory\Psr17Factory;
+use Rasuvaeff\Yii3Filestorage\Command\BlobCollection;
 use Rasuvaeff\Yii3Filestorage\Command\GcCommand;
+use Rasuvaeff\Yii3Filestorage\Command\GcLookups;
 use Rasuvaeff\Yii3Filestorage\File;
 use Rasuvaeff\Yii3Filestorage\Path\RandomPathGenerator;
 use Rasuvaeff\Yii3Filestorage\Store\BlobId;
@@ -34,6 +36,8 @@ use Testo\Test;
  */
 #[Test]
 #[Covers(GcCommand::class)]
+#[Covers(BlobCollection::class)]
+#[Covers(GcLookups::class)]
 final class GcLeaseFreshnessTest
 {
     private Psr17Factory $factory;

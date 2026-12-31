@@ -6,7 +6,12 @@ namespace Rasuvaeff\Yii3Filestorage\Tests\Command;
 
 use DateInterval;
 use Nyholm\Psr7\Factory\Psr17Factory;
+use Rasuvaeff\Yii3Filestorage\Command\ApplicationRowRelease;
+use Rasuvaeff\Yii3Filestorage\Command\BlobCollection;
 use Rasuvaeff\Yii3Filestorage\Command\GcCommand;
+use Rasuvaeff\Yii3Filestorage\Command\GcLookups;
+use Rasuvaeff\Yii3Filestorage\Command\OrphanSweep;
+use Rasuvaeff\Yii3Filestorage\Command\QuarantineSweep;
 use Rasuvaeff\Yii3Filestorage\File;
 use Rasuvaeff\Yii3Filestorage\Policy\PolicyRegistry;
 use Rasuvaeff\Yii3Filestorage\Policy\UploadPolicy;
@@ -49,6 +54,11 @@ use Yiisoft\Files\FileHelper;
  */
 #[Test]
 #[Covers(GcCommand::class)]
+#[Covers(ApplicationRowRelease::class)]
+#[Covers(BlobCollection::class)]
+#[Covers(GcLookups::class)]
+#[Covers(OrphanSweep::class)]
+#[Covers(QuarantineSweep::class)]
 final class GcSafetyTest
 {
     private const string START = '2026-01-01T00:00:00.000000+00:00';

@@ -9,10 +9,15 @@ use Psr\Http\Message\StreamInterface;
 use Rasuvaeff\Understudy\Arg;
 use Rasuvaeff\Understudy\Invocation;
 use Rasuvaeff\Understudy\Understudy;
+use Rasuvaeff\Yii3Filestorage\Command\ApplicationRowRelease;
 use Rasuvaeff\Yii3Filestorage\Command\BackfillHashCommand;
+use Rasuvaeff\Yii3Filestorage\Command\BlobCollection;
 use Rasuvaeff\Yii3Filestorage\Command\CheckCommand;
 use Rasuvaeff\Yii3Filestorage\Command\GcCommand;
+use Rasuvaeff\Yii3Filestorage\Command\GcLookups;
 use Rasuvaeff\Yii3Filestorage\Command\Json;
+use Rasuvaeff\Yii3Filestorage\Command\OrphanSweep;
+use Rasuvaeff\Yii3Filestorage\Command\QuarantineSweep;
 use Rasuvaeff\Yii3Filestorage\Command\StatCommand;
 use Rasuvaeff\Yii3Filestorage\Command\VerifyCommand;
 use Rasuvaeff\Yii3Filestorage\Exception\StoreException;
@@ -41,6 +46,11 @@ use function Rasuvaeff\Understudy\when;
 #[Covers(StatCommand::class)]
 #[Covers(VerifyCommand::class)]
 #[Covers(GcCommand::class)]
+#[Covers(ApplicationRowRelease::class)]
+#[Covers(BlobCollection::class)]
+#[Covers(GcLookups::class)]
+#[Covers(OrphanSweep::class)]
+#[Covers(QuarantineSweep::class)]
 final class JsonOutputTest
 {
     private Psr17Factory $factory;

@@ -8,9 +8,14 @@ use DateTimeImmutable;
 use Nyholm\Psr7\Factory\Psr17Factory;
 use Rasuvaeff\Understudy\Arg;
 use Rasuvaeff\Understudy\Understudy;
+use Rasuvaeff\Yii3Filestorage\Command\ApplicationRowRelease;
 use Rasuvaeff\Yii3Filestorage\Command\BackfillHashCommand;
+use Rasuvaeff\Yii3Filestorage\Command\BlobCollection;
 use Rasuvaeff\Yii3Filestorage\Command\GcCommand;
+use Rasuvaeff\Yii3Filestorage\Command\GcLookups;
 use Rasuvaeff\Yii3Filestorage\Command\Numbers;
+use Rasuvaeff\Yii3Filestorage\Command\OrphanSweep;
+use Rasuvaeff\Yii3Filestorage\Command\QuarantineSweep;
 use Rasuvaeff\Yii3Filestorage\Command\StatCommand;
 use Rasuvaeff\Yii3Filestorage\Command\VerifyCommand;
 use Rasuvaeff\Yii3Filestorage\Exception\StoreException;
@@ -45,6 +50,11 @@ use function Rasuvaeff\Understudy\when;
 #[Test]
 #[Covers(Numbers::class)]
 #[Covers(GcCommand::class)]
+#[Covers(ApplicationRowRelease::class)]
+#[Covers(BlobCollection::class)]
+#[Covers(GcLookups::class)]
+#[Covers(OrphanSweep::class)]
+#[Covers(QuarantineSweep::class)]
 #[Covers(VerifyCommand::class)]
 #[Covers(BackfillHashCommand::class)]
 #[Covers(StatCommand::class)]
