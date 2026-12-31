@@ -383,6 +383,37 @@ final class FileSystemStoreQuarantineTest
         Assert::false(is_file($this->root . '/docs/a.bin'));
     }
 
+    /**
+     * A gc killed between creating the directories of an entry and moving the
+     * file in leaves directories only. They stayed for good.
+     */
+    public function theDirectoriesOfAKilledRunAreRemoved(): void
+    {
+        $entry = $this->quarantine . '/0000000050-0123456789abcdef';
+        mkdir($entry . '/docs/ab/cd/key', 0o775, recursive: true);
+        mkdir($entry . '/docs/ab/ef', 0o775, recursive: true);
+        touch($entry, time() - 3600);
+
+        Assert::same(iterator_to_array($this->store->quarantined(), preserve_keys: false), []);
+        Assert::false(is_dir($entry));
+        Assert::true(is_dir($this->quarantine));
+    }
+
+    /**
+     * The same directories, made a moment ago, are another gc about to move
+     * its file in: without them its rename fails. The time in the token does
+     * not tell the two apart, a long run may stamp its entries with its start.
+     */
+    public function theDirectoriesOfARunningGcAreLeftAlone(): void
+    {
+        $entry = $this->quarantine . '/0000000050-0123456789abcdef';
+        mkdir($entry . '/docs/ab/cd/key', 0o775, recursive: true);
+        touch($entry, time() - 3500);
+
+        Assert::same(iterator_to_array($this->store->quarantined(), preserve_keys: false), []);
+        Assert::true(is_dir($entry . '/docs/ab/cd/key'));
+    }
+
     public function theQuarantineIsListedOldestFirstAndPages(): void
     {
         $tokens = [];
@@ -397,6 +428,7 @@ final class FileSystemStoreQuarantineTest
         }
         mkdir($this->quarantine . '/not-a-token');
         mkdir($this->quarantine . '/0000000050-0123456789abcdef');
+        touch($this->quarantine . '/0000000050-0123456789abcdef', time() - 3600);
 
         $listed = array_map(
             static fn(QuarantinedObject $e): string => $e->token,

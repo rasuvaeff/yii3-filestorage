@@ -313,6 +313,11 @@ asserting only one half lets the operands be swapped undetected.
   memory its directory could be a fan-out one, which is never removed. Do not
   replace the memory with "remove any emptied parent": a writer creates a
   fan-out directory and then opens its file inside.
+- **An entry without a file goes only an hour after its last change**
+  (`LocalQuarantine::EMPTY_ENTRY_AGE`, the mtime of `<token>`). `quarantine()`
+  creates the directories and then renames the file in; removing them in
+  between fails that rename in another `gc`. The token's own time is no guide:
+  it is the application's clock.
 - **The names a store uses itself are not names for objects.** `.part` is the
   local store's staging suffix: a target ending in it is refused by `write()`,
   `putIfAbsent()` and `writeDerivative()`, because the inventory never lists

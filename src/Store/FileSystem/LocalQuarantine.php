@@ -25,6 +25,12 @@ use Yiisoft\Files\FileHelper;
  */
 final readonly class LocalQuarantine
 {
+    /**
+     * Seconds an entry without a file is left alone. A concurrent gc creates
+     * the directories of its entry and only then moves the file in.
+     */
+    private const int EMPTY_ENTRY_AGE = 3600;
+
     /** @var non-empty-string|null Absolute, symlink-resolved. */
     public ?string $path;
 
@@ -214,7 +220,7 @@ final readonly class LocalQuarantine
                 $objects[] = new StoredObjectId($relativePath);
             }
             if ($objects === []) {
-                @rmdir($quarantine . '/' . $token);
+                $this->removeAbandonedEntry($quarantine . '/' . $token);
 
                 continue;
             }
@@ -224,6 +230,18 @@ final readonly class LocalQuarantine
             if (++$yielded >= $limit) {
                 return;
             }
+        }
+    }
+
+    /**
+     * An entry without a file, directories only: a gc was killed before it
+     * moved the file in, or while it purged the entry.
+     */
+    private function removeAbandonedEntry(string $entry): void
+    {
+        $modified = @filemtime($entry);
+        if ($modified !== false && $modified <= time() - self::EMPTY_ENTRY_AGE) {
+            $this->removeEmptyDirectories($entry);
         }
     }
 
