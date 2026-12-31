@@ -15,7 +15,10 @@ use Rasuvaeff\Yii3Filestorage\Store\BlobId;
 use Rasuvaeff\Yii3Filestorage\Store\BlobLease;
 use Rasuvaeff\Yii3Filestorage\Store\ContentAddressableStoreInterface;
 use Rasuvaeff\Yii3Filestorage\Store\FileSystem\FileSystemStore;
+use Rasuvaeff\Yii3Filestorage\Store\FileSystem\ObjectInventory;
 use Rasuvaeff\Yii3Filestorage\Store\FileSystem\PublicFileSystemStore;
+use Rasuvaeff\Yii3Filestorage\Store\FileSystem\StagingFile;
+use Rasuvaeff\Yii3Filestorage\Store\FileSystem\StoreRoot;
 use Rasuvaeff\Yii3Filestorage\Store\Layout\FlatSiblingLayout;
 use Rasuvaeff\Yii3Filestorage\Store\Layout\LayoutCompatibility;
 use Rasuvaeff\Yii3Filestorage\Store\StoredObjectId;
@@ -40,6 +43,9 @@ use Yiisoft\Files\FileHelper;
  */
 #[Test]
 #[Covers(FileSystemStore::class)]
+#[Covers(StoreRoot::class)]
+#[Covers(StagingFile::class)]
+#[Covers(ObjectInventory::class)]
 #[Covers(PublicFileSystemStore::class)]
 final class FileSystemStoreContentAddressableTest
 {

@@ -5,6 +5,11 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+- **Internal:** `FileSystemStore` is split into four internal classes, and `CheckCommand` into one method per
+  section of its report. No change in behaviour.
+
 ## 1.0.0 — 2026-12-27
 
 No API change since 0.11.0: this release starts the SemVer promise.

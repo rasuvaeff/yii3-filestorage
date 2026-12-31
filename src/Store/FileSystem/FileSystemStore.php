@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Rasuvaeff\Yii3Filestorage\Store\FileSystem;
 
-use ArrayObject;
 use DateTimeImmutable;
 use InvalidArgumentException;
 use Override;
@@ -25,7 +24,6 @@ use Rasuvaeff\Yii3Filestorage\Store\Layout\ObjectSet;
 use Rasuvaeff\Yii3Filestorage\Store\MaintenanceStoreInterface;
 use Rasuvaeff\Yii3Filestorage\Store\QuarantinedObject;
 use Rasuvaeff\Yii3Filestorage\Store\RangeReadableStoreInterface;
-use Rasuvaeff\Yii3Filestorage\Store\StoredObject;
 use Rasuvaeff\Yii3Filestorage\Store\StoredObjectId;
 use Rasuvaeff\Yii3Filestorage\Store\StoreResult;
 use Rasuvaeff\Yii3Filestorage\Stream\LimitedStream;
@@ -88,49 +86,16 @@ final readonly class FileSystemStore implements
     RangeReadableStoreInterface
 {
     private const string NAME_PATTERN = '/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}\z/';
-    private const string PREFIX_PATTERN = '~^[A-Za-z0-9][A-Za-z0-9_-]{0,63}(?:/[A-Za-z0-9][A-Za-z0-9_-]{0,63})*\z~';
-    /**
-     * The staging name is derived from the target, not randomised. Two writers
-     * racing for one target would otherwise each stage under their own name and
-     * both rename successfully — the loser's bytes silently discarded while its
-     * `StoreResult` claimed success. A fixed name makes `fopen(…, 'xb')` refuse
-     * the second writer instead, which is the honest outcome.
-     *
-     * The cost, recorded so it is a trade rather than an oversight: a crashed
-     * write leaves a `.part` that blocks any later write to *that same target*
-     * until `filestorage:gc --orphans` removes it, once it is older than
-     * `--min-age` ({@see self::sweepAbandonedPartials()}). The built-in generators
-     * never reuse a target, so this only bites a consumer whose own
-     * `PathGeneratorInterface` is deterministic — and there, failing loudly on
-     * a leftover from a crash is the behaviour you want anyway.
-     */
-    private const string PARTIAL_SUFFIX = '.part';
-    private const int CHUNK = 262_144;
 
-    /** @var non-empty-string */
-    private string $name;
-
-    /** @var non-empty-string Absolute, symlink-resolved. */
-    private string $rootPath;
-
-    /** @var non-empty-string|null Absolute, symlink-resolved. */
-    private ?string $quarantinePath;
+    private StoreRoot $root;
 
     private ObjectLayoutInterface $layout;
 
-    /** @var list<non-empty-string> Sorted as directories, none inside another. */
-    private array $ownedPrefixes;
+    private StagingFile $staging;
 
-    private InventoryWalk $walk;
+    private ObjectInventory $inventory;
 
-    /**
-     * Key directories whose owning file this instance moved into the
-     * quarantine while other files were still inside. The only state here,
-     * and only a hint: {@see self::removeOwnedDirectory()}.
-     *
-     * @var ArrayObject<string, true>
-     */
-    private ArrayObject $releasedKeyDirectories;
+    private LocalQuarantine $quarantine;
 
     /**
      * @param string $rootPath Created when missing.
@@ -151,7 +116,7 @@ final readonly class FileSystemStore implements
         string $name,
         string $rootPath,
         private StreamFactoryInterface $streamFactory,
-        private int $directoryMode = 0o775,
+        int $directoryMode = 0o775,
         ?string $quarantinePath = null,
         ?ObjectLayoutInterface $layout = null,
         array $ownedPrefixes = [],
@@ -178,13 +143,18 @@ final readonly class FileSystemStore implements
             throw new StoreException("Store \"{$name}\" root \"{$rootPath}\" could not be resolved");
         }
 
-        $this->name = $name;
-        $this->rootPath = $resolved;
+        $walk = new InventoryWalk(StagingFile::SUFFIX);
+        $this->root = new StoreRoot(name: $name, path: $resolved, directoryMode: $directoryMode);
         $this->layout = $layout ?? new DirectoryLayout();
-        $this->ownedPrefixes = $this->validatePrefixes($name, $ownedPrefixes);
-        $this->quarantinePath = $quarantinePath === null ? null : $this->resolveQuarantine($quarantinePath);
-        $this->walk = new InventoryWalk(self::PARTIAL_SUFFIX);
-        $this->releasedKeyDirectories = new ArrayObject();
+        $this->staging = new StagingFile($name);
+        $this->inventory = new ObjectInventory(root: $this->root, walk: $walk, ownedPrefixes: $ownedPrefixes);
+        $this->quarantine = new LocalQuarantine(
+            root: $this->root,
+            inventory: $this->inventory,
+            walk: $walk,
+            layout: $this->layout,
+            path: $quarantinePath,
+        );
     }
 
     #[Override]
@@ -200,7 +170,7 @@ final readonly class FileSystemStore implements
      */
     public function quarantinePath(): ?string
     {
-        return $this->quarantinePath;
+        return $this->quarantine->path;
     }
 
     /**
@@ -211,13 +181,13 @@ final readonly class FileSystemStore implements
      */
     public function ownedPrefixes(): array
     {
-        return $this->ownedPrefixes;
+        return $this->inventory->ownedPrefixes;
     }
 
     #[Override]
     public function name(): string
     {
-        return $this->name;
+        return $this->root->name;
     }
 
     #[Override]
@@ -230,36 +200,36 @@ final readonly class FileSystemStore implements
     ): StoreResult {
         $relativePath = $pathGenerator->generate($groupName, $mediaType);
         $object = new StoredObjectId($relativePath);
-        $this->assertOwned($object);
-        $this->assertNotStagingName($object->relativePath);
-        $target = $this->rootPath . '/' . $object->relativePath;
+        $this->inventory->assertOwned($object);
+        $this->staging->assertNotStagingName($object->relativePath);
+        $target = $this->root->path . '/' . $object->relativePath;
 
         if (file_exists($target)) {
             // Never treat this as sharing: the caller asked for a new object,
             // and silently returning somebody else's would tie two logical
             // files to bytes only one of them owns.
             throw new StoreException(
-                "Generated path \"{$object->relativePath}\" already exists in store \"{$this->name}\"",
+                "Generated path \"{$object->relativePath}\" already exists in store \"{$this->root->name}\"",
             );
         }
 
         $directory = \dirname($target);
 
         try {
-            FileHelper::ensureDirectory($directory, $this->directoryMode);
+            FileHelper::ensureDirectory($directory, $this->root->directoryMode);
         } catch (\Throwable $e) {
-            throw new StoreException("Could not create \"{$directory}\" in store \"{$this->name}\"", 0, $e);
+            throw new StoreException("Could not create \"{$directory}\" in store \"{$this->root->name}\"", 0, $e);
         }
-        $this->assertContained($directory);
+        $this->root->assertContained($directory);
 
-        $partial = $target . self::PARTIAL_SUFFIX;
-        $written = $this->copy($upload->stream(), $partial, $maxBytes, $object->relativePath);
+        $partial = $target . StagingFile::SUFFIX;
+        $written = $this->staging->copy($upload->stream(), $partial, $maxBytes, $object->relativePath);
 
         if (!@rename($partial, $target)) {
             @unlink($partial);
 
             throw new StoreException(
-                "Could not publish \"{$object->relativePath}\" in store \"{$this->name}\"",
+                "Could not publish \"{$object->relativePath}\" in store \"{$this->root->name}\"",
             );
         }
 
@@ -279,9 +249,9 @@ final readonly class FileSystemStore implements
         ?string $mediaType = null,
         int $maxBytes = 0,
     ): StoreResult {
-        $this->assertOwned($object);
-        $this->assertNotStagingName($object->relativePath);
-        $target = $this->rootPath . '/' . $object->relativePath;
+        $this->inventory->assertOwned($object);
+        $this->staging->assertNotStagingName($object->relativePath);
+        $target = $this->root->path . '/' . $object->relativePath;
         $declared = $upload->size();
         if ($maxBytes > 0 && $declared !== null && $declared > $maxBytes) {
             throw new UploadSizeException("Upload of {$declared} bytes exceeds the {$maxBytes} byte limit");
@@ -294,16 +264,16 @@ final readonly class FileSystemStore implements
         $directory = \dirname($target);
 
         try {
-            FileHelper::ensureDirectory($directory, $this->directoryMode);
+            FileHelper::ensureDirectory($directory, $this->root->directoryMode);
         } catch (\Throwable $e) {
-            throw new StoreException("Could not create \"{$directory}\" in store \"{$this->name}\"", 0, $e);
+            throw new StoreException("Could not create \"{$directory}\" in store \"{$this->root->name}\"", 0, $e);
         }
-        $this->assertContained($directory);
+        $this->root->assertContained($directory);
 
         // A random staging name, unlike write(): two writers of the same
         // content must both succeed, and link() below decides which copy wins.
-        $partial = $target . '.' . bin2hex(random_bytes(8)) . self::PARTIAL_SUFFIX;
-        $written = $this->copy($upload->stream(), $partial, $maxBytes, $object->relativePath);
+        $partial = $target . '.' . bin2hex(random_bytes(8)) . StagingFile::SUFFIX;
+        $written = $this->staging->copy($upload->stream(), $partial, $maxBytes, $object->relativePath);
 
         if (@link($partial, $target)) {
             @unlink($partial);
@@ -323,7 +293,7 @@ final readonly class FileSystemStore implements
         if (!@rename($partial, $target)) {
             @unlink($partial);
 
-            throw new StoreException("Could not publish \"{$object->relativePath}\" in store \"{$this->name}\"");
+            throw new StoreException("Could not publish \"{$object->relativePath}\" in store \"{$this->root->name}\"");
         }
 
         return new StoreResult(relativePath: $object->relativePath, size: $written);
@@ -339,14 +309,14 @@ final readonly class FileSystemStore implements
         }
 
         if (!$set->isTree()) {
-            foreach ($this->members($set) as $member) {
+            foreach ($this->inventory->members($set) as $member) {
                 $this->deleteObject(new StoredObjectId($member));
             }
 
             return;
         }
 
-        $path = $this->resolve($set->path);
+        $path = $this->root->resolve($set->path);
         if ($path === null) {
             return;
         }
@@ -359,7 +329,7 @@ final readonly class FileSystemStore implements
             }
         } catch (\Throwable $e) {
             throw new StoreException(
-                "Could not delete \"{$set->path}\" from store \"{$this->name}\"",
+                "Could not delete \"{$set->path}\" from store \"{$this->root->name}\"",
                 0,
                 $e,
             );
@@ -369,13 +339,13 @@ final readonly class FileSystemStore implements
     #[Override]
     public function exists(File $file): bool
     {
-        return $this->resolve($file->relativePath) !== null;
+        return $this->root->resolve($file->relativePath) !== null;
     }
 
     #[Override]
     public function size(File $file): ?int
     {
-        $path = $this->resolve($file->relativePath);
+        $path = $this->root->resolve($file->relativePath);
         if ($path === null) {
             return null;
         }
@@ -388,7 +358,7 @@ final readonly class FileSystemStore implements
     #[Override]
     public function lastModified(File $file): ?DateTimeImmutable
     {
-        $path = $this->resolve($file->relativePath);
+        $path = $this->root->resolve($file->relativePath);
         if ($path === null) {
             return null;
         }
@@ -401,7 +371,7 @@ final readonly class FileSystemStore implements
     #[Override]
     public function stream(File $file): ?StreamInterface
     {
-        $path = $this->resolve($file->relativePath);
+        $path = $this->root->resolve($file->relativePath);
 
         return $path === null ? null : $this->streamFactory->createStreamFromFile($path, 'rb');
     }
@@ -409,7 +379,7 @@ final readonly class FileSystemStore implements
     #[Override]
     public function streamRange(File $file, int $offset, int $length): ?StreamInterface
     {
-        $path = $this->resolve($file->relativePath);
+        $path = $this->root->resolve($file->relativePath);
         if ($path === null) {
             return null;
         }
@@ -429,13 +399,13 @@ final readonly class FileSystemStore implements
     #[Override]
     public function hasDerivative(File $file, DerivativeDescriptor $derivative): bool
     {
-        return $this->resolve($this->derivativePath($file, $derivative)) !== null;
+        return $this->root->resolve($this->derivativePath($file, $derivative)) !== null;
     }
 
     #[Override]
     public function derivativeStream(File $file, DerivativeDescriptor $derivative): ?StreamInterface
     {
-        $path = $this->resolve($this->derivativePath($file, $derivative));
+        $path = $this->root->resolve($this->derivativePath($file, $derivative));
 
         return $path === null ? null : $this->streamFactory->createStreamFromFile($path, 'rb');
     }
@@ -448,25 +418,25 @@ final readonly class FileSystemStore implements
         int $maxBytes = 0,
     ): DerivativeObject {
         $relativePath = $this->derivativePath($file, $derivative);
-        $this->assertNotStagingName($relativePath);
-        $target = $this->rootPath . '/' . (new StoredObjectId($relativePath))->relativePath;
+        $this->staging->assertNotStagingName($relativePath);
+        $target = $this->root->path . '/' . (new StoredObjectId($relativePath))->relativePath;
 
         $directory = \dirname($target);
 
         try {
-            FileHelper::ensureDirectory($directory, $this->directoryMode);
+            FileHelper::ensureDirectory($directory, $this->root->directoryMode);
         } catch (\Throwable $e) {
-            throw new StoreException("Could not create \"{$directory}\" in store \"{$this->name}\"", 0, $e);
+            throw new StoreException("Could not create \"{$directory}\" in store \"{$this->root->name}\"", 0, $e);
         }
-        $this->assertContained($directory);
+        $this->root->assertContained($directory);
 
-        $partial = $target . self::PARTIAL_SUFFIX;
-        $written = $this->copy($contents, $partial, $maxBytes, $relativePath);
+        $partial = $target . StagingFile::SUFFIX;
+        $written = $this->staging->copy($contents, $partial, $maxBytes, $relativePath);
 
         if (!@rename($partial, $target)) {
             @unlink($partial);
 
-            throw new StoreException("Could not publish derivative \"{$relativePath}\" in store \"{$this->name}\"");
+            throw new StoreException("Could not publish derivative \"{$relativePath}\" in store \"{$this->root->name}\"");
         }
 
         return new DerivativeObject(
@@ -479,26 +449,7 @@ final readonly class FileSystemStore implements
     #[Override]
     public function objects(?string $afterPath = null, int $limit = 1000): iterable
     {
-        $yielded = 0;
-        foreach ($this->inventory($afterPath) as $relativePath) {
-            if ($afterPath !== null && strcmp($relativePath, $afterPath) <= 0) {
-                continue;
-            }
-
-            $absolute = $this->rootPath . '/' . $relativePath;
-            $modified = @filemtime($absolute);
-            $size = @filesize($absolute);
-
-            yield new StoredObject(
-                id: new StoredObjectId($relativePath),
-                lastModified: $modified === false ? null : new DateTimeImmutable('@' . $modified),
-                size: $size === false ? null : max(0, $size),
-            );
-
-            if (++$yielded >= $limit) {
-                return;
-            }
-        }
+        return $this->inventory->objects($afterPath, $limit);
     }
 
     /**
@@ -508,7 +459,7 @@ final readonly class FileSystemStore implements
      */
     private function deleteObject(StoredObjectId $object): void
     {
-        $path = $this->resolve($object->relativePath);
+        $path = $this->root->resolve($object->relativePath);
         if ($path === null) {
             // Already gone. A retried garbage collection has to converge, not fail.
             return;
@@ -518,7 +469,7 @@ final readonly class FileSystemStore implements
             FileHelper::unlink($path);
         } catch (\Throwable $e) {
             throw new StoreException(
-                "Could not delete \"{$object->relativePath}\" from store \"{$this->name}\"",
+                "Could not delete \"{$object->relativePath}\" from store \"{$this->root->name}\"",
                 0,
                 $e,
             );
@@ -528,177 +479,25 @@ final readonly class FileSystemStore implements
     #[Override]
     public function quarantine(ObjectSet $objects, DateTimeImmutable $now): ?QuarantinedObject
     {
-        $quarantine = $this->requireQuarantine();
-        $members = $this->members($objects);
-        if ($members === []) {
-            return null;
-        }
-
-        $token = QuarantinedObject::newToken($now);
-        $moved = [];
-
-        foreach ($members as $member) {
-            $source = $this->resolve($member);
-            if ($source === null || !is_file($source)) {
-                continue;
-            }
-
-            $target = $quarantine . '/' . $token . '/' . $member;
-
-            try {
-                FileHelper::ensureDirectory(\dirname($target), $this->directoryMode);
-                if (!@rename($source, $target)) {
-                    throw new StoreException("Could not quarantine \"{$member}\" in store \"{$this->name}\"");
-                }
-            } catch (\Throwable $e) {
-                // All or nothing (review 1.0 B8): a half-moved set whose row
-                // stays would have its original purged by the retention.
-                throw new StoreException(
-                    "Could not quarantine \"{$member}\" in store \"{$this->name}\""
-                    . $this->rollBack($quarantine . '/' . $token, $moved),
-                    0,
-                    $e,
-                );
-            }
-
-            $moved[] = new StoredObjectId($member);
-        }
-
-        if ($objects->isTree()) {
-            $this->removeEmptyDirectories($this->rootPath . '/' . $objects->path);
-            $this->removeOwnedDirectory($objects->path);
-        }
-
-        if ($moved === []) {
-            @rmdir($quarantine . '/' . $token);
-
-            return null;
-        }
-
-        return new QuarantinedObject($token, $moved);
-    }
-
-    /**
-     * Puts already moved members back after a failed quarantine.
-     *
-     * @param list<StoredObjectId> $moved
-     *
-     * @return string Appended to the failure message: what could not go back.
-     */
-    private function rollBack(string $entry, array $moved): string
-    {
-        $stuck = [];
-        foreach ($moved as $object) {
-            $target = $this->rootPath . '/' . $object->relativePath;
-            if (!is_dir(\dirname($target))) {
-                @mkdir(\dirname($target), $this->directoryMode, recursive: true);
-            }
-            if (file_exists($target) || !@rename($entry . '/' . $object->relativePath, $target)) {
-                $stuck[] = $object->relativePath;
-            }
-        }
-
-        if ($stuck === []) {
-            if (is_dir($entry)) {
-                FileHelper::removeDirectory($entry);
-            }
-
-            return '; nothing was moved';
-        }
-
-        return '; left in the quarantine, restored by the next gc run while a row references them: ' . implode(', ', $stuck);
+        return $this->quarantine->quarantine($objects, $now);
     }
 
     #[Override]
     public function restore(QuarantinedObject $entry): void
     {
-        $base = $this->requireQuarantine() . '/' . $entry->token;
-
-        foreach ($entry->objects as $object) {
-            $held = $base . '/' . $object->relativePath;
-            if (!is_file($held)) {
-                continue;
-            }
-
-            $target = $this->rootPath . '/' . $object->relativePath;
-            $directory = \dirname($target);
-
-            try {
-                FileHelper::ensureDirectory($directory, $this->directoryMode);
-            } catch (\Throwable $e) {
-                throw new StoreException(
-                    "Could not restore \"{$object->relativePath}\" in store \"{$this->name}\"",
-                    0,
-                    $e,
-                );
-            }
-            $this->assertContained($directory);
-
-            // link() refuses an existing target where rename() would replace
-            // it: put-if-absent. A target that exists already is a writer's
-            // re-publication of the same content, and keeping it is correct.
-            if (!file_exists($target) && !@link($held, $target) && !file_exists($target) && !@rename($held, $target)) {
-                throw new StoreException(
-                    "Could not restore \"{$object->relativePath}\" in store \"{$this->name}\"",
-                );
-            }
-
-            @unlink($held);
-        }
-
-        $this->purge($entry);
+        $this->quarantine->restore($entry);
     }
 
     #[Override]
     public function purge(QuarantinedObject $entry): void
     {
-        $base = $this->requireQuarantine() . '/' . $entry->token;
-        if (!is_dir($base)) {
-            return;
-        }
-
-        try {
-            FileHelper::removeDirectory($base);
-        } catch (\Throwable $e) {
-            throw new StoreException(
-                "Could not purge quarantine entry \"{$entry->token}\" of store \"{$this->name}\"",
-                0,
-                $e,
-            );
-        }
+        $this->quarantine->purge($entry);
     }
 
     #[Override]
     public function quarantined(?string $afterToken = null, int $limit = 1000): iterable
     {
-        $quarantine = $this->requireQuarantine();
-        $tokens = @scandir($quarantine);
-        if ($tokens === false) {
-            return;
-        }
-
-        $yielded = 0;
-        foreach ($tokens as $token) {
-            if (!QuarantinedObject::isToken($token) || ($afterToken !== null && strcmp($token, $afterToken) <= 0)) {
-                continue;
-            }
-
-            $objects = [];
-            foreach ($this->walk->paths($quarantine . '/' . $token, '') as $relativePath) {
-                $objects[] = new StoredObjectId($relativePath);
-            }
-            if ($objects === []) {
-                @rmdir($quarantine . '/' . $token);
-
-                continue;
-            }
-
-            yield new QuarantinedObject($token, $objects);
-
-            if (++$yielded >= $limit) {
-                return;
-            }
-        }
+        return $this->quarantine->quarantined($afterToken, $limit);
     }
 
     /**
@@ -709,196 +508,13 @@ final readonly class FileSystemStore implements
     #[Override]
     public function sweepAbandonedPartials(DateTimeImmutable $modifiedBefore, bool $apply, int $limit): array
     {
-        $roots = $this->ownedPrefixes === [] ? [''] : $this->ownedPrefixes;
-        $found = [];
-        foreach ($roots as $prefix) {
-            $absolute = $prefix === '' ? $this->rootPath : $this->rootPath . '/' . $prefix;
-            if (!is_dir($absolute) || is_link($absolute)) {
-                continue;
-            }
-
-            foreach ($this->partials($absolute, $prefix) as $relative => $modified) {
-                if ($modified < $modifiedBefore->getTimestamp()) {
-                    $found[] = $relative;
-                }
-            }
-        }
-
-        sort($found, SORT_STRING);
-        $found = \array_slice($found, 0, max(1, $limit));
-
-        if ($apply) {
-            foreach ($found as $relative) {
-                $absolute = $this->rootPath . '/' . $relative;
-                if (is_file($absolute) && !is_link($absolute) && !@unlink($absolute) && file_exists($absolute)) {
-                    throw new StoreException("Could not remove \"{$relative}\" from store \"{$this->name}\"");
-                }
-            }
-        }
-
-        return $found;
-    }
-
-    /**
-     * @return iterable<non-empty-string, int> Relative path => modification time.
-     */
-    private function partials(string $absolute, string $prefix): iterable
-    {
-        $entries = @scandir($absolute);
-        if ($entries === false) {
-            return;
-        }
-
-        foreach ($entries as $entry) {
-            if ($entry === '' || $entry[0] === '.') {
-                continue;
-            }
-
-            $path = $absolute . '/' . $entry;
-            $relative = $prefix === '' ? $entry : $prefix . '/' . $entry;
-            if (is_link($path)) {
-                continue;
-            }
-            if (is_dir($path)) {
-                yield from $this->partials($path, $relative);
-            } elseif (str_ends_with($entry, self::PARTIAL_SUFFIX)) {
-                $modified = @filemtime($path);
-                if ($modified !== false) {
-                    yield $relative => $modified;
-                }
-            }
-        }
+        return $this->inventory->sweepAbandonedPartials($modifiedBefore, $apply, $limit);
     }
 
     #[Override]
     public function quarantineProblem(): ?string
     {
-        if ($this->quarantinePath === null) {
-            return "Store \"{$this->name}\" has no quarantine directory, so filestorage:gc cannot delete from it. "
-                . 'Pass quarantinePath: a directory outside the root and outside any web root, on the same filesystem';
-        }
-
-        $root = @stat($this->rootPath);
-        $quarantine = @stat($this->quarantinePath);
-        if ($root === false || $quarantine === false) {
-            return "Store \"{$this->name}\": the root or the quarantine \"{$this->quarantinePath}\" cannot be read";
-        }
-        if ($root['dev'] !== $quarantine['dev']) {
-            return "Store \"{$this->name}\": the quarantine \"{$this->quarantinePath}\" is on a different filesystem "
-                . 'than the root, so moving an object into it is a copy rather than an atomic rename';
-        }
-
-        return null;
-    }
-
-    /**
-     * The owned subtrees in cursor order — every path under `p/` sorts
-     * between the paths of the prefixes before and after it, because no
-     * prefix lies inside another.
-     *
-     * @return iterable<int, non-empty-string>
-     */
-    private function inventory(?string $after): iterable
-    {
-        if ($this->ownedPrefixes === []) {
-            yield from $this->walk->paths($this->rootPath, '', $after);
-
-            return;
-        }
-
-        // A prefix that sorts wholly before the cursor is not skipped here: the
-        // walk lists its top directory once and skips every entry, which costs
-        // one listing and needs no second copy of the rule.
-        foreach ($this->ownedPrefixes as $prefix) {
-            $absolute = $this->rootPath . '/' . $prefix;
-            // A prefix reached through a symlinked parent resolves elsewhere.
-            // Compared with `/` on both sides: realpath() answers `\` on
-            // Windows, where the raw comparison never matched and every owned
-            // subtree looked empty.
-            $resolved = $this->resolve($prefix);
-            if (
-                is_dir($absolute)
-                && !is_link($absolute)
-                && $resolved !== null
-                && str_replace('\\', '/', $resolved) === str_replace('\\', '/', $absolute)
-            ) {
-                yield from $this->walk->paths($absolute, $prefix, $after);
-            }
-        }
-    }
-
-    /**
-     * The staging suffix is this store's own: the inventory never lists such
-     * a name and the sweep of abandoned staging files removes it by age
-     * alone, so an object published under it would be deleted as a leftover.
-     *
-     * @throws StoreException
-     */
-    private function assertNotStagingName(string $relativePath): void
-    {
-        if (str_ends_with($relativePath, self::PARTIAL_SUFFIX)) {
-            throw new StoreException(
-                "Path \"{$relativePath}\" ends in \"" . self::PARTIAL_SUFFIX . "\", the suffix store \"{$this->name}\" "
-                . 'keeps for its staging files: an object under it would be swept as an abandoned write',
-            );
-        }
-    }
-
-    /**
-     * @throws StoreException
-     */
-    private function assertOwned(StoredObjectId $object): void
-    {
-        if ($this->ownedPrefixes === []) {
-            return;
-        }
-
-        foreach ($this->ownedPrefixes as $prefix) {
-            if (str_starts_with($object->relativePath, $prefix . '/')) {
-                return;
-            }
-        }
-
-        throw new StoreException(
-            "Path \"{$object->relativePath}\" is outside the owned prefixes of store \"{$this->name}\" ("
-            . implode(', ', $this->ownedPrefixes) . '): the orphan sweep would never see it. Add its first segment '
-            . 'to ownedPrefixes',
-        );
-    }
-
-    /**
-     * @param array<array-key, mixed> $prefixes
-     *
-     * @return list<non-empty-string>
-     *
-     * @throws InvalidArgumentException
-     */
-    private function validatePrefixes(string $name, array $prefixes): array
-    {
-        /** @var array<string, non-empty-string> $sorted */
-        $sorted = [];
-        foreach ($prefixes as $prefix) {
-            if (!\is_string($prefix) || $prefix === '' || preg_match(self::PREFIX_PATTERN, $prefix) !== 1) {
-                throw new InvalidArgumentException(
-                    "Store \"{$name}\": invalid owned prefix " . var_export($prefix, return: true),
-                );
-            }
-
-            $sorted[$prefix . '/'] = $prefix;
-        }
-
-        ksort($sorted, SORT_STRING);
-        $previous = null;
-        foreach ($sorted as $key => $prefix) {
-            if ($previous !== null && str_starts_with($key, $previous)) {
-                throw new InvalidArgumentException(
-                    "Store \"{$name}\": owned prefix \"{$prefix}\" lies inside \"" . rtrim($previous, '/') . '"',
-                );
-            }
-            $previous = $key;
-        }
-
-        return array_values($sorted);
+        return $this->quarantine->problem();
     }
 
     /**
@@ -907,10 +523,10 @@ final readonly class FileSystemStore implements
      */
     private function reuse(Upload $upload, StoredObjectId $object, int $maxBytes): StoreResult
     {
-        $path = $this->resolve($object->relativePath);
+        $path = $this->root->resolve($object->relativePath);
         if ($path === null || !is_file($path)) {
             throw new StoreException(
-                "Content-addressed key \"{$object->relativePath}\" in store \"{$this->name}\" is not a regular file",
+                "Content-addressed key \"{$object->relativePath}\" in store \"{$this->root->name}\" is not a regular file",
             );
         }
 
@@ -940,7 +556,7 @@ final readonly class FileSystemStore implements
         $stream = $upload->stream();
         $counted = 0;
         while (!$stream->eof()) {
-            $chunk = $stream->read(self::CHUNK);
+            $chunk = $stream->read(StagingFile::CHUNK);
             if ($chunk === '') {
                 break;
             }
@@ -968,283 +584,5 @@ final readonly class FileSystemStore implements
         } catch (InvalidArgumentException $e) {
             throw new StoreException($e->getMessage(), 0, $e);
         }
-    }
-
-    /**
-     * The objects of a set that exist, by relative path.
-     *
-     * @return list<non-empty-string>
-     */
-    private function members(ObjectSet $set): array
-    {
-        if ($set->isTree()) {
-            $absolute = $this->resolve($set->path);
-            if ($absolute === null) {
-                return [];
-            }
-
-            return is_dir($absolute) ? [...$this->walk->paths($absolute, $set->path)] : [$set->path];
-        }
-
-        $directory = $set->directory();
-        $absolute = $directory === null ? $this->rootPath : $this->resolve($directory);
-        $entries = $absolute === null ? false : @scandir($absolute);
-        if ($entries === false) {
-            return [];
-        }
-
-        $members = [];
-        foreach ($entries as $entry) {
-            $relative = $directory === null ? $entry : $directory . '/' . $entry;
-            if (
-                $relative !== ''
-                && $set->contains($relative)
-                && !str_ends_with($entry, self::PARTIAL_SUFFIX)
-                && is_file($this->rootPath . '/' . $relative)
-                && !is_link($this->rootPath . '/' . $relative)
-            ) {
-                $members[] = $relative;
-            }
-        }
-
-        return $members;
-    }
-
-    /**
-     * After a tree rooted at a *file* — what the orphan sweep quarantines —
-     * the file's directory goes too when the layout says that one file owns
-     * it: a `DirectoryLayout` key directory (review 1.0 pass 2, maintenance
-     * N11). Never a fan-out directory: a writer creates one and then opens its
-     * file inside, and removing it in between fails the upload.
-     *
-     * The sweep quarantines every orphan as an entry of its own, and a
-     * derivative named after `original.*` (`thumb-v1.webp`) leaves last. By
-     * its name alone its directory cannot be told from a fan-out one, so the
-     * key directories whose owner already left are remembered for as long as
-     * this instance lives — one `gc` run. A derivative that outlives the run
-     * (too new, or cut off by `--limit`) leaves an empty directory behind.
-     */
-    private function removeOwnedDirectory(string $path): void
-    {
-        $slash = strrpos($path, '/');
-        if ($slash === false) {
-            return;
-        }
-
-        $directory = substr($path, 0, $slash);
-
-        try {
-            $deletion = $this->layout->deletion(new StoredObjectId($path));
-        } catch (\InvalidArgumentException) {
-            // Not a file that owns its directory: a derivative, or a flat
-            // key. Its directory goes only when it is a key directory, and
-            // the one proof of that is having seen the owner leave it.
-            if (isset($this->releasedKeyDirectories[$directory])) {
-                $this->removeReleasedKeyDirectory($directory);
-            }
-
-            return;
-        }
-
-        if ($deletion->isTree() && $deletion->path === $directory) {
-            $this->releasedKeyDirectories[$directory] = true;
-            $this->removeReleasedKeyDirectory($directory);
-        }
-    }
-
-    /**
-     * Removes the directory once it is empty and forgets it; while files are
-     * left it stays remembered, so that the last of them takes it along.
-     */
-    private function removeReleasedKeyDirectory(string $directory): void
-    {
-        $this->removeEmptyDirectories($this->rootPath . '/' . $directory);
-
-        if (!is_dir($this->rootPath . '/' . $directory)) {
-            unset($this->releasedKeyDirectories[$directory]);
-        }
-    }
-
-    /**
-     * Bottom-up removal of directories that the quarantine emptied, never
-     * of one that still holds something — a staging file of a writer
-     * re-publishing the same content included.
-     */
-    private function removeEmptyDirectories(string $absolute): void
-    {
-        $entries = is_dir($absolute) && !is_link($absolute) ? @scandir($absolute) : false;
-        if ($entries === false) {
-            return;
-        }
-
-        foreach ($entries as $entry) {
-            if ($entry !== '.' && $entry !== '..') {
-                $this->removeEmptyDirectories($absolute . '/' . $entry);
-            }
-        }
-
-        @rmdir($absolute);
-    }
-
-    /**
-     * @return non-empty-string
-     *
-     * @throws StoreException
-     */
-    private function requireQuarantine(): string
-    {
-        if ($this->quarantinePath === null) {
-            throw new StoreException(
-                "Store \"{$this->name}\" has no quarantine directory configured, so it cannot quarantine objects",
-            );
-        }
-
-        return $this->quarantinePath;
-    }
-
-    /**
-     * @return non-empty-string
-     *
-     * @throws StoreException
-     * @throws InvalidArgumentException
-     */
-    private function resolveQuarantine(string $quarantinePath): string
-    {
-        if (!is_dir($quarantinePath)) {
-            try {
-                FileHelper::ensureDirectory($quarantinePath, $this->directoryMode);
-            } catch (\Throwable $e) {
-                throw new StoreException(
-                    "Store \"{$this->name}\" quarantine \"{$quarantinePath}\" does not exist and could not be created",
-                    0,
-                    $e,
-                );
-            }
-        }
-
-        $resolved = realpath($quarantinePath);
-        if ($resolved === false) {
-            throw new StoreException("Store \"{$this->name}\" quarantine \"{$quarantinePath}\" could not be resolved");
-        }
-
-        if (
-            $this->isContained($resolved)
-            || $this->rootPath === $resolved
-            || str_starts_with($this->rootPath, $resolved . \DIRECTORY_SEPARATOR)
-        ) {
-            throw new InvalidArgumentException(
-                "Store \"{$this->name}\" quarantine \"{$quarantinePath}\" must be outside the root, and the root "
-                . 'outside it: anything under the root is listed as an object and may be served',
-            );
-        }
-
-        return $resolved;
-    }
-
-    /**
-     * Copies with the byte cap enforced *during* the copy, removing the partial
-     * output when it is crossed.
-     *
-     * @param non-empty-string $relativePath For the message only.
-     *
-     * @return int<0, max>
-     *
-     * @throws StoreException
-     * @throws UploadSizeException
-     */
-    private function copy(StreamInterface $source, string $partial, int $maxBytes, string $relativePath): int
-    {
-        $handle = @fopen($partial, 'xb');
-        if ($handle === false) {
-            throw new StoreException("Could not open a staging file for \"{$relativePath}\"");
-        }
-
-        $written = 0;
-
-        try {
-            while (!$source->eof()) {
-                $chunk = $source->read(self::CHUNK);
-                if ($chunk === '') {
-                    if ($source->eof()) {
-                        break;
-                    }
-
-                    throw new StoreException("Could not read \"{$relativePath}\" before EOF");
-                }
-
-                $written += \strlen($chunk);
-                if ($maxBytes > 0 && $written > $maxBytes) {
-                    throw new UploadSizeException(
-                        "Upload exceeds the {$maxBytes} byte limit for this group",
-                    );
-                }
-
-                $offset = 0;
-                $length = \strlen($chunk);
-                while ($offset < $length) {
-                    $remaining = substr($chunk, $offset);
-                    $accepted = @fwrite($handle, $remaining);
-                    if ($accepted === false || $accepted <= 0 || $accepted > \strlen($remaining)) {
-                        throw new StoreException("Could not write \"{$relativePath}\" to store \"{$this->name}\"");
-                    }
-
-                    $offset += $accepted;
-                }
-            }
-        } catch (\Throwable $e) {
-            fclose($handle);
-            @unlink($partial);
-
-            throw $e;
-        }
-
-        // The final flush happens here, so a full disk surfaces at fclose()
-        // and nowhere earlier. Ignoring it would rename a truncated .part into
-        // place and call it published.
-        if (!fclose($handle)) {
-            @unlink($partial);
-
-            throw new StoreException(
-                "Could not flush \"{$relativePath}\" to store \"{$this->name}\"; the partial file was removed",
-            );
-        }
-
-        return $written;
-    }
-
-    /**
-     * @param non-empty-string $relativePath
-     *
-     * @return non-empty-string|null Absolute path, or null when missing or outside the root.
-     */
-    private function resolve(string $relativePath): ?string
-    {
-        $candidate = $this->rootPath . '/' . (new StoredObjectId($relativePath))->relativePath;
-        $resolved = realpath($candidate);
-
-        if ($resolved === false || !$this->isContained($resolved)) {
-            return null;
-        }
-
-        return $resolved;
-    }
-
-    /**
-     * @throws StoreException
-     */
-    private function assertContained(string $absolute): void
-    {
-        $resolved = realpath($absolute);
-        if ($resolved === false || !$this->isContained($resolved)) {
-            throw new StoreException(
-                "Resolved path \"{$absolute}\" escapes the root of store \"{$this->name}\"",
-            );
-        }
-    }
-
-    private function isContained(string $resolved): bool
-    {
-        return $resolved === $this->rootPath
-            || str_starts_with($resolved, $this->rootPath . \DIRECTORY_SEPARATOR);
     }
 }
