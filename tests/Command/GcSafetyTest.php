@@ -1662,6 +1662,7 @@ final class GcSafetyTest
     {
         $root = sys_get_temp_dir() . '/gc-gone-' . bin2hex(random_bytes(8));
         $stores = [$this->localStore($root, 'one'), $this->localStore($root, 'two')];
+        $quarantine = $stores[0]->quarantinePath();
         \Yiisoft\Files\FileHelper::removeDirectory($root . '/one-q');
         \Yiisoft\Files\FileHelper::removeDirectory($root . '/two-q');
 
@@ -1672,7 +1673,7 @@ final class GcSafetyTest
         }
 
         Assert::same($json['errors'], ['The quarantine of store "one", "two" could not be listed; see the log.']);
-        Assert::string($this->logText($json))->contains('Could not list the quarantine "' . $root . '/one-q" of store "one"');
+        Assert::string($this->logText($json))->contains('Could not list the quarantine "' . $quarantine . '" of store "one"');
     }
 
     public function aCollectedBlobThatCannotBePurgedFailsTheRun(): void
