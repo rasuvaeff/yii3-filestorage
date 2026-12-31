@@ -793,15 +793,17 @@ final class GcSafetyTest
         Assert::instanceOf($entry, QuarantinedObject::class);
 
         try {
-            $display = $this->run(
+            $tester = $this->run(
                 ['--apply' => true, '--retention' => 'PT0S'],
                 stores: new StoreRegistry([$bare, $this->store]),
-            )->getDisplay();
+            );
+            $display = $tester->getDisplay();
         } finally {
             \Yiisoft\Files\FileHelper::removeDirectory($root);
         }
 
         Assert::string($this->flatten($display))->contains('Quarantine of store "bare" could not be swept');
+        Assert::same($tester->getStatusCode(), Command::SUCCESS, 'a store without a quarantine is not a failure');
         Assert::false($this->store->isQuarantined('docs/orphan.bin'));
     }
 
@@ -1635,6 +1637,63 @@ final class GcSafetyTest
         Assert::false($json['ok']);
         Assert::same($json['errors'], ['1 quarantine entry could not be settled; see the log.']);
         Assert::same($json['quarantine']['failed'], 1);
+    }
+
+    /**
+     * The bytes of a live row may be in it, and nothing else would tell a cron.
+     */
+    public function aQuarantineThatCannotBeListedFailsTheRun(): void
+    {
+        $store = \Rasuvaeff\Understudy\Understudy::for(\Rasuvaeff\Yii3Filestorage\Store\MaintenanceStoreInterface::class);
+        \Rasuvaeff\Understudy\Understudy::forwarding($store, $this->store);
+        \Rasuvaeff\Understudy\when(static fn() => $store->quarantined(\Rasuvaeff\Understudy\Arg::any(), \Rasuvaeff\Understudy\Arg::any()))
+            ->throws(new \Rasuvaeff\Yii3Filestorage\Exception\StoreException('permission denied'));
+
+        $tester = $this->run(['--apply' => true, '--format' => 'json'], stores: new StoreRegistry([$store]));
+        $json = $this->decode($tester);
+
+        Assert::same($tester->getStatusCode(), Command::FAILURE);
+        Assert::false($json['ok']);
+        Assert::same($json['errors'], ['The quarantine of store "memory" could not be listed; see the log.']);
+        Assert::string($this->logText($json))->contains('permission denied');
+    }
+
+    public function aLocalQuarantineThatIsGoneFailsTheRun(): void
+    {
+        $root = sys_get_temp_dir() . '/gc-gone-' . bin2hex(random_bytes(8));
+        $stores = [$this->localStore($root, 'one'), $this->localStore($root, 'two')];
+        $quarantine = $stores[0]->quarantinePath();
+        \Yiisoft\Files\FileHelper::removeDirectory($root . '/one-q');
+        \Yiisoft\Files\FileHelper::removeDirectory($root . '/two-q');
+
+        try {
+            $json = $this->json(['--apply' => true], stores: new StoreRegistry($stores));
+        } finally {
+            \Yiisoft\Files\FileHelper::removeDirectory($root);
+        }
+
+        Assert::same($json['errors'], ['The quarantine of store "one", "two" could not be listed; see the log.']);
+        Assert::string($this->logText($json))->contains('Could not list the quarantine "' . $quarantine . '" of store "one"');
+    }
+
+    public function aCollectedBlobThatCannotBePurgedFailsTheRun(): void
+    {
+        [$first] = $this->scheduledBlob();
+        [$second] = $this->scheduledBlob('other', 'other bytes');
+        $this->clock->advance(new DateInterval('PT2H'));
+        $store = new InterleavingStore($this->store);
+        $store->refuseEntriesHolding($first->relativePath);
+        $store->refuseEntriesHolding($second->relativePath);
+
+        $tester = $this->run(['--apply' => true, '--format' => 'json'], ledger: $this->ledger, stores: new StoreRegistry([$store]));
+        $json = $this->decode($tester);
+
+        Assert::same($tester->getStatusCode(), Command::FAILURE);
+        Assert::same($json['errors'], ['2 quarantine entries could not be settled; see the log.']);
+        Assert::same($json['blobsCollected'], 2);
+        Assert::same($json['quarantine'], ['restored' => 0, 'purged' => 0, 'kept' => 0, 'failed' => 2]);
+        $this->clock->advance(new DateInterval('P8D'));
+        Assert::same($this->json(['--apply' => true], ledger: $this->ledger)['quarantine']['purged'], 2);
     }
 
     /**

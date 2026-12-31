@@ -200,7 +200,7 @@ final readonly class LocalQuarantine
         $quarantine = $this->requireQuarantine();
         $tokens = @scandir($quarantine);
         if ($tokens === false) {
-            return;
+            throw new StoreException("Could not list the quarantine \"{$quarantine}\" of store \"{$this->root->name}\"");
         }
 
         $yielded = 0;

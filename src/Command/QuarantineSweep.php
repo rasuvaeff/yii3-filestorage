@@ -15,6 +15,8 @@ use Rasuvaeff\Yii3Filestorage\Store\BlobLedgerBatchLookupInterface;
 use Rasuvaeff\Yii3Filestorage\Store\BlobLedgerInterface;
 use Rasuvaeff\Yii3Filestorage\Store\BlobRecord;
 use Rasuvaeff\Yii3Filestorage\Store\BlobState;
+use Rasuvaeff\Yii3Filestorage\Store\FileSystem\FileSystemStore;
+use Rasuvaeff\Yii3Filestorage\Store\FileSystem\PublicFileSystemStore;
 use Rasuvaeff\Yii3Filestorage\Store\Layout\ObjectLayoutInterface;
 use Rasuvaeff\Yii3Filestorage\Store\MaintenanceStoreInterface;
 use Rasuvaeff\Yii3Filestorage\Store\QuarantinedObject;
@@ -61,13 +63,18 @@ final readonly class QuarantineSweep
      * One entry that cannot be restored or purged is counted and skipped; it
      * must not stop the entries after it (review 1.0 B6).
      *
-     * @return array{restored: int, purged: int, kept: int, failed: int}
+     * A quarantine that cannot be listed is reported by the name of its store:
+     * the bytes of a live row may be in it. A store without a quarantine is
+     * not one of them, `filestorage:check` tells about it.
+     *
+     * @return array{counts: array{restored: int, purged: int, kept: int, failed: int}, unlisted: list<non-empty-string>}
      */
     public function sweep(SymfonyStyle $io, bool $apply, DateInterval $retention): array
     {
         $now = $this->clock->now();
         $cutoff = $now->sub($retention);
         $counts = ['restored' => 0, 'purged' => 0, 'kept' => 0, 'failed' => 0];
+        $unlisted = [];
 
         foreach ($this->stores->names() as $name) {
             $store = $this->lookups->storeFor($name);
@@ -108,6 +115,10 @@ final readonly class QuarantineSweep
                     }
                 }
             } catch (StoreException $e) {
+                if (self::hasQuarantine($store)) {
+                    $unlisted[] = $name;
+                }
+
                 $this->lookups->warnOnce($io, $name, 'quarantine-listing', sprintf(
                     'Quarantine of store "%s" could not be swept: %s',
                     $name,
@@ -116,7 +127,18 @@ final readonly class QuarantineSweep
             }
         }
 
-        return $counts;
+        return ['counts' => $counts, 'unlisted' => $unlisted];
+    }
+
+    /**
+     * The local stores answer {@see MaintenanceStoreInterface::quarantineProblem()}
+     * for a quarantine they have and cannot read, too.
+     */
+    private static function hasQuarantine(MaintenanceStoreInterface $store): bool
+    {
+        return $store instanceof FileSystemStore || $store instanceof PublicFileSystemStore
+            ? $store->quarantinePath() !== null
+            : $store->quarantineProblem() === null;
     }
 
     /**

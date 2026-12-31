@@ -26,11 +26,13 @@ use Rasuvaeff\Yii3Filestorage\Store\StoreRegistry;
 use Rasuvaeff\Yii3Filestorage\Test\MemoryBlobLedger;
 use Rasuvaeff\Yii3Filestorage\Test\MemoryRepository;
 use Rasuvaeff\Yii3Filestorage\Tests\Support\MovableClock;
+use Rasuvaeff\Yii3Filestorage\Tests\Support\UnreadableStream;
 use Rasuvaeff\Yii3Filestorage\Tests\Support\UnsizedStream;
 use Rasuvaeff\Yii3Filestorage\Upload;
 use Symfony\Component\Console\Tester\CommandTester;
 use Testo\Assert;
 use Testo\Codecov\Covers;
+use Testo\Data\DataProvider;
 use Testo\Expect;
 use Testo\Lifecycle\AfterTest;
 use Testo\Lifecycle\BeforeTest;
@@ -164,6 +166,31 @@ final class FileSystemStoreContentAddressableTest
 
         Assert::true($this->store->putIfAbsent($this->upload('hello'), $key, maxBytes: 5)->created);
         Assert::false($this->store->putIfAbsent($this->upload('hello'), $key, maxBytes: 5)->created);
+    }
+
+    #[DataProvider('unreadableProvider')]
+    public function anUploadThatThrowsIsAStoreError(bool $stored, string $message): void
+    {
+        $key = $this->key('hello');
+        if ($stored) {
+            $this->store->putIfAbsent($this->upload('hello'), $key);
+        }
+        $body = new UnsizedStream(UnreadableStream::atRead($this->factory->createStream('hello'), 1));
+
+        try {
+            $this->store->putIfAbsent(Upload::fromStream($body, 'x.bin', $this->factory), $key);
+            Assert::true(actual: false, message: 'putIfAbsent() should have failed');
+        } catch (StoreException $e) {
+            Assert::same($e->getMessage(), str_replace('{key}', $key->relativePath, $message));
+            Assert::same($e->getCode(), 0);
+            Assert::same($e->getPrevious()?->getMessage(), 'Unable to read from stream');
+        }
+    }
+
+    public static function unreadableProvider(): iterable
+    {
+        yield 'while it is copied' => [false, 'Could not read "{key}"'];
+        yield 'while it is measured' => [true, 'Could not read an upload for store "uploads"'];
     }
 
     public function anEmptyObjectIsReused(): void

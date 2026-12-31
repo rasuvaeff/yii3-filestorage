@@ -42,6 +42,7 @@ use Rasuvaeff\Yii3Filestorage\Test\InMemoryStore;
 use Rasuvaeff\Yii3Filestorage\Test\MemoryBlobLedger;
 use Rasuvaeff\Yii3Filestorage\Test\MemoryRepository;
 use Rasuvaeff\Yii3Filestorage\Tests\Support\StallingStream;
+use Rasuvaeff\Yii3Filestorage\Tests\Support\UnreadableStream;
 use Rasuvaeff\Yii3Filestorage\Upload;
 use Rasuvaeff\Yii3Filestorage\Url\ProxyUrlGeneratorInterface;
 use RuntimeException;
@@ -420,6 +421,180 @@ final class StorageTest
             Assert::same($e->getPrevious()?->getMessage(), 'database is down');
             Assert::same($this->store->paths(), [], 'the object was compensated away');
         }
+    }
+
+    public function aSaveThatFailedAfterItsCommitTakesTheRowBack(): void
+    {
+        $repository = $this->brokenRepository('save');
+
+        try {
+            $this->storage(repository: $repository)->add($this->upload('doomed'));
+            Assert::true(actual: false, message: 'add() should have failed');
+        } catch (AddException $e) {
+            Assert::same($e->getPrevious()?->getMessage(), 'save: gone away');
+        }
+
+        Assert::same($this->repository->count(), 0);
+        Assert::same($this->store->paths(), []);
+    }
+
+    /**
+     * An orphan is reclaimed by `filestorage:gc`, a row without its bytes by nothing.
+     */
+    #[DataProvider('compensationProvider')]
+    public function anObjectWhoseRowMayBeThereIsKept(string $alsoBroken): void
+    {
+        $repository = $this->brokenRepository('save', $alsoBroken);
+
+        try {
+            $this->storage(repository: $repository)->add($this->upload('doomed'));
+            Assert::true(actual: false, message: 'add() should have failed');
+        } catch (AddException $e) {
+            Assert::same($e->getPrevious()?->getMessage(), 'save: gone away');
+        }
+
+        Assert::count($this->store->paths(), 1);
+    }
+
+    public static function compensationProvider(): iterable
+    {
+        yield 'the row cannot be read' => ['find'];
+        yield 'the row cannot be deleted' => ['delete'];
+    }
+
+    /**
+     * An id generator that repeats itself must not cost somebody else's file.
+     */
+    #[DataProvider('strangersProvider')]
+    public function aRowOfAnotherFileWithTheSameIdIsLeftAlone(string $store, ?string $path): void
+    {
+        $repository = Understudy::for(RepositoryInterface::class);
+        Understudy::forwarding($repository, $this->repository);
+        when(static fn() => $repository->save(Arg::any()))->answers(function (Invocation $call) use ($store, $path): never {
+            $this->repository->save(File::create(
+                id: $call->args[0]->id,
+                storeName: $store,
+                groupName: 'common',
+                relativePath: $path ?? $call->args[0]->relativePath,
+                originalName: 'x',
+                size: 1,
+                createdAt: $this->clock->now(),
+            ));
+
+            throw new RuntimeException('duplicate key');
+        });
+
+        try {
+            $this->storage(repository: $repository)->add($this->upload('doomed'));
+            Assert::true(actual: false, message: 'add() should have failed');
+        } catch (AddException) {
+            Assert::same($this->repository->count(), 1);
+            Assert::same($this->store->paths(), []);
+        }
+    }
+
+    public static function strangersProvider(): iterable
+    {
+        yield 'another path' => ['memory', 'common/theirs.txt'];
+        yield 'the same path in another store' => ['other', null];
+    }
+
+    /**
+     * @param class-string<\Throwable> $exception
+     */
+    #[DataProvider('removeFailuresProvider')]
+    public function aFailedRemoveTellsWhatIsLeft(array $broken, bool $afterEffect, string $exception, string $message, bool $row): void
+    {
+        $file = $this->storage()->add($this->upload('x'));
+        $repository = $this->brokenRepository(...$broken, afterEffect: $afterEffect);
+
+        try {
+            $this->storage(repository: $repository)->remove($file->id);
+            Assert::true(actual: false, message: 'remove() should have failed');
+        } catch (\Throwable $e) {
+            Assert::same($e::class, $exception);
+            Assert::same($e->getMessage(), strtr($message, ['{id}' => $file->id, '{path}' => $file->relativePath]));
+            Assert::same($e->getCode(), 0);
+            Assert::same(($e->getPrevious() ?? $e)->getMessage(), $broken[0] . ': gone away');
+        }
+
+        Assert::same($this->repository->count(), $row ? 1 : 0);
+        Assert::same($this->store->paths(), [$file->relativePath]);
+    }
+
+    public static function removeFailuresProvider(): iterable
+    {
+        yield 'the lookup' => [['find'], false, FileNotRemovedException::class, 'File "{id}" could not be looked up, nothing was removed', true];
+        yield 'the deletion' => [['delete'], false, FileNotRemovedException::class, 'Could not remove metadata for "{id}", nothing was removed', true];
+        yield 'the answer to the deletion' => [['delete'], true, RemoveException::class, 'Removed metadata for "{id}", but the repository failed after it: "{path}" in store "memory" is now an orphan for filestorage:gc', false];
+        yield 'the deletion and the lookup after it' => [['delete', 'second find'], false, RuntimeException::class, 'delete: gone away', true];
+    }
+
+    public function aLedgerThatFailsStopsTheRemoval(): void
+    {
+        $file = $this->storage()->add($this->upload('x'));
+        $ledger = Understudy::for(BlobLedgerInterface::class);
+        when(static fn() => $ledger->find(Arg::any()))->throws(new RuntimeException('ledger is down'));
+
+        try {
+            $this->storage(ledger: $ledger)->remove($file->id);
+            Assert::true(actual: false, message: 'remove() should have failed');
+        } catch (FileNotRemovedException $e) {
+            Assert::same($e->getPrevious()?->getMessage(), 'ledger is down');
+        }
+
+        Assert::true($this->store->exists($file));
+    }
+
+    /**
+     * @param class-string<\Throwable> $exception
+     */
+    #[DataProvider('unreadableBodiesProvider')]
+    public function aBodyThatThrowsIsReportedAsItsOwnKind(int $read, string $exception, string $message): void
+    {
+        $body = UnreadableStream::atRead($this->factory->createStream(str_repeat('x', 9_000)), $read);
+
+        try {
+            $this->storage(integrityHashMaxBytes: 10_000)->add(Upload::fromStream($body, 'a.txt', $this->factory));
+            Assert::true(actual: false, message: 'add() should have failed');
+        } catch (\Throwable $e) {
+            Assert::same($e::class, $exception);
+            Assert::string($e->getMessage())->contains($message);
+            Assert::same($e->getCode(), 0);
+            Assert::same($e->getPrevious()?->getMessage(), 'Unable to read from stream');
+        }
+
+        Assert::same($this->repository->count(), 0);
+        Assert::same($this->store->paths(), []);
+    }
+
+    public static function unreadableBodiesProvider(): iterable
+    {
+        yield 'sniffing' => [1, UploadFailedException::class, 'Could not sniff upload: the stream cannot be read'];
+        yield 'hashing' => [2, UploadFailedException::class, 'Could not hash upload: the stream cannot be read'];
+        yield 'storing' => [3, StoreException::class, 'Could not read "common/'];
+    }
+
+    /**
+     * The repository of the test, whose named methods lose the connection: after their effect or instead of it.
+     */
+    private function brokenRepository(string $method, ?string $other = null, bool $afterEffect = true): RepositoryInterface
+    {
+        $broken = [$method, $other];
+        $finds = 0;
+        $fail = static function (string $name, \Closure $call) use ($broken, $afterEffect): mixed {
+            $result = $afterEffect || !\in_array($name, $broken, strict: true) ? $call() : null;
+
+            return \in_array($name, $broken, strict: true) ? throw new RuntimeException($name . ': gone away') : $result;
+        };
+        $repository = Understudy::for(RepositoryInterface::class);
+        when(static fn() => $repository->find(Arg::any()))->answers(function (Invocation $call) use ($fail, &$finds): ?File {
+            return $fail(++$finds === 2 ? 'second find' : 'find', fn(): ?File => $this->repository->find(...$call->args));
+        });
+        when(static fn() => $repository->save(Arg::any()))->answers(fn(Invocation $call) => $fail('save', fn() => $this->repository->save(...$call->args)));
+        when(static fn() => $repository->delete(Arg::any()))->answers(fn(Invocation $call): bool => $fail('delete', fn(): bool => $this->repository->delete(...$call->args)));
+
+        return $repository;
     }
 
     public function existsReportsWhetherTheObjectIsStillThere(): void

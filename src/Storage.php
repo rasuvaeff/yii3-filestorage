@@ -30,6 +30,7 @@ use Rasuvaeff\Yii3Filestorage\Store\StoreRegistry;
 use Rasuvaeff\Yii3Filestorage\Store\StoreUrlProviderInterface;
 use Rasuvaeff\Yii3Filestorage\Url\ProxyUrlAwareStorageInterface;
 use Rasuvaeff\Yii3Filestorage\Url\ProxyUrlGeneratorInterface;
+use RuntimeException;
 use Throwable;
 
 /**
@@ -208,11 +209,7 @@ final readonly class Storage implements ProxyUrlAwareStorageInterface
         try {
             $this->repository->save($file);
         } catch (Throwable $e) {
-            // This call owns the object it just wrote, so removing it cannot
-            // break anybody else. A failed removal leaves an orphan for
-            // `filestorage:gc`, which is recoverable; a row pointing at bytes
-            // that were never persisted is not.
-            $this->bestEffortDelete($store, $file);
+            $this->undoAdd($store, $file);
 
             throw new AddException(
                 "Failed to persist metadata for \"{$file->relativePath}\" in store \"{$file->storeName}\"",
@@ -233,15 +230,21 @@ final readonly class Storage implements ProxyUrlAwareStorageInterface
     #[Override]
     public function remove(string $id): bool
     {
-        $file = $this->repository->find($id);
-        if (!$file instanceof \Rasuvaeff\Yii3Filestorage\File) {
-            return false;
+        try {
+            $file = $this->repository->find($id);
+            if (!$file instanceof \Rasuvaeff\Yii3Filestorage\File) {
+                return false;
+            }
+
+            $shared = $this->ledger?->find(BlobId::create($file->storeName, $file->relativePath));
+        } catch (Throwable $e) {
+            throw new FileNotRemovedException("File \"{$id}\" could not be looked up, nothing was removed", 0, $e);
         }
 
         // Before anything is deleted: a path the ledger knows is a blob other
         // rows may point at, and deleting it here would leave them with
         // nothing behind them.
-        if ($this->ledger?->find(BlobId::create($file->storeName, $file->relativePath)) instanceof BlobRecord) {
+        if ($shared instanceof BlobRecord) {
             throw new FileNotRemovedException(
                 "File \"{$id}\" shares its bytes with other files through the blob ledger. Remove it through the "
                 . 'deduplicating storage bound to ' . StorageInterface::class . ', which releases one reference; this '
@@ -251,7 +254,13 @@ final readonly class Storage implements ProxyUrlAwareStorageInterface
 
         // Metadata goes first: the recoverable failure is an unreferenced
         // object, not a row promising bytes that are already gone.
-        if (!$this->repository->delete($id)) {
+        try {
+            $deleted = $this->repository->delete($id);
+        } catch (Throwable $e) {
+            throw $this->failedRowDeletion($file, $e);
+        }
+
+        if (!$deleted) {
             return false;
         }
 
@@ -362,6 +371,22 @@ final readonly class Storage implements ProxyUrlAwareStorageInterface
             return null;
         }
 
+        try {
+            return $this->hash($upload);
+        } catch (UploadFailedException $e) {
+            throw $e;
+        } catch (RuntimeException $e) {
+            throw new UploadFailedException('Could not hash upload: the stream cannot be read', 0, $e);
+        }
+    }
+
+    /**
+     * @return non-empty-string|null
+     *
+     * @throws RuntimeException When the stream does.
+     */
+    private function hash(Upload $upload): ?string
+    {
         $stream = $upload->stream();
         $context = hash_init('sha256');
         $read = 0;
@@ -391,13 +416,46 @@ final readonly class Storage implements ProxyUrlAwareStorageInterface
         return hash_final($context);
     }
 
-    private function bestEffortDelete(StoreInterface $store, File $file): void
+    /**
+     * A failed save may have saved the row: a connection can drop after the
+     * commit. The row goes first, and the object only when no row points at
+     * it: an orphan is reclaimed by `filestorage:gc`, a row without its bytes
+     * by nothing. A row of the same id with another path is somebody else's.
+     */
+    private function undoAdd(StoreInterface $store, File $file): void
     {
         try {
+            $row = $this->repository->find($file->id);
+            if ($row?->storeName === $file->storeName && $row->relativePath === $file->relativePath) {
+                $this->repository->delete($file->id);
+            }
+
             $store->delete($file);
         } catch (Throwable) {
-            // Nothing useful to do: the caller is already being handed the
-            // original failure, and `filestorage:gc` reclaims what is left.
+            // The caller is already being handed the original failure.
         }
+    }
+
+    /**
+     * The deletion of the row may have happened although it failed, so the
+     * row itself tells which of the two outcomes this is. When it cannot be
+     * read either, nobody knows, and the failure is passed on as it is.
+     */
+    private function failedRowDeletion(File $file, Throwable $failure): Throwable
+    {
+        try {
+            $row = $this->repository->find($file->id);
+        } catch (Throwable) {
+            return $failure;
+        }
+
+        return $row instanceof File
+            ? new FileNotRemovedException("Could not remove metadata for \"{$file->id}\", nothing was removed", 0, $failure)
+            : new RemoveException(
+                "Removed metadata for \"{$file->id}\", but the repository failed after it: \"{$file->relativePath}\" "
+                . "in store \"{$file->storeName}\" is now an orphan for filestorage:gc",
+                0,
+                $failure,
+            );
     }
 }

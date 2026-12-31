@@ -6,6 +6,7 @@ namespace Rasuvaeff\Yii3Filestorage\Test;
 
 use DateTimeImmutable;
 use Override;
+use Psr\Clock\ClockInterface;
 use Rasuvaeff\Yii3Filestorage\Exception\BlobBusyException;
 use Rasuvaeff\Yii3Filestorage\Exception\LedgerException;
 use Rasuvaeff\Yii3Filestorage\File;
@@ -52,7 +53,15 @@ final class MemoryBlobLedger implements BlobLedgerBatchLookupInterface
     /** @var array<non-empty-string, non-empty-string> File id to blob key. */
     private array $fileBlobs = [];
 
-    public function __construct(private readonly RepositoryInterface $repository) {}
+    /**
+     * @param ?ClockInterface $clock Tells {@see reserve()} that the lease of a crashed collector has expired, and the
+     *        writer is let in, as with the database. Without it a blob under deletion refuses writers until the
+     *        next collector takes it over.
+     */
+    public function __construct(
+        private readonly RepositoryInterface $repository,
+        private readonly ?ClockInterface $clock = null,
+    ) {}
 
     #[Override]
     public function reserve(
@@ -81,7 +90,11 @@ final class MemoryBlobLedger implements BlobLedgerBatchLookupInterface
             return new BlobReservation($blob, $token, $expiresAt);
         }
 
-        if (!$row['state']->isJoinable()) {
+        $abandoned = $this->clock instanceof ClockInterface
+            && $row['leaseExpiresAt'] !== null
+            && $row['leaseExpiresAt'] <= $this->clock->now();
+
+        if (!$row['state']->isJoinable() && !$abandoned) {
             throw new BlobBusyException(
                 "Blob \"{$key}\" is being deleted. Retry once the deletion lease expires",
             );
@@ -95,7 +108,9 @@ final class MemoryBlobLedger implements BlobLedgerBatchLookupInterface
 
         $row['reservations'][$token->value] = $expiresAt;
         $row['deleteAfter'] = null;
-        if ($row['state'] === BlobState::PendingDelete) {
+        $row['lease'] = null;
+        $row['leaseExpiresAt'] = null;
+        if ($row['state'] === BlobState::PendingDelete || $abandoned) {
             $row['state'] = $row['references'] > 0 ? BlobState::Active : BlobState::Writing;
         }
         $this->blobs[$key] = $row;

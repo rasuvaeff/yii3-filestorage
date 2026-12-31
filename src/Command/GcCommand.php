@@ -179,7 +179,7 @@ final class GcCommand extends Command
         // Per run, not per command: the lookups remember the warnings printed.
         $lookups = new GcLookups(stores: $this->stores, ledger: $this->ledger, references: $this->references);
 
-        $quarantine = (new QuarantineSweep(
+        ['counts' => $quarantine, 'unlisted' => $unlisted] = (new QuarantineSweep(
             stores: $this->stores,
             repository: $this->repository,
             clock: $this->clock,
@@ -202,7 +202,7 @@ final class GcCommand extends Command
         // many deletions", and giving each half the full budget let one run
         // delete twice what the operator authorised.
         $blobBudget = $orphansRequested ? intdiv($remaining, 2) + ($remaining % 2) : $remaining;
-        $blobs = (new BlobCollection(
+        ['collected' => $blobs, 'unpurged' => $unpurged] = (new BlobCollection(
             clock: $this->clock,
             ledger: $this->ledger,
             references: $this->references,
@@ -210,6 +210,7 @@ final class GcCommand extends Command
             gracePeriod: $this->gracePeriod,
             lookups: $lookups,
         ))->collect($io, $apply, $blobBudget);
+        $quarantine['failed'] += $unpurged;
         $orphans = $orphansRequested
             ? (new OrphanSweep(
                 stores: $this->stores,
@@ -258,6 +259,9 @@ final class GcCommand extends Command
             $quarantine['failed'],
             $quarantine['failed'] === 1 ? 'y' : 'ies',
         )];
+        if ($unlisted !== []) {
+            $errors[] = sprintf('The quarantine of store "%s" could not be listed; see the log.', implode('", "', $unlisted));
+        }
         foreach ($errors as $error) {
             $io->error($error);
         }

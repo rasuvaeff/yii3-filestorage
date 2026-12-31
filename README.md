@@ -444,10 +444,11 @@ object, or nothing.
 | Policy rejects the upload | `PolicyViolationException`; nothing written |
 | Invalid metadata, group name or other caller field | `InvalidArgumentException`; nothing written |
 | Group's `maxBytes` crossed by a body of unknown length | `UploadSizeException` (a `PolicyViolationException` and a `SizeLimitExceededException`); the partial object is removed |
-| Anything failing after the write (metadata save, an unusable store answer) | `AddException`; the object is deleted on a best-effort basis |
-| The upload cannot be read: PHP refused it, or its body stops before the end | `UploadFailedException`; nothing written |
-| Object delete fails after the row is gone | `RemoveException`; the object is an orphan for `filestorage:gc` |
+| Anything failing after the write (metadata save, an unusable store answer) | `AddException`; the row, if it was saved after all, and the object are deleted. When the repository does not answer, the object stays as an orphan for `filestorage:gc` |
+| The upload cannot be read: PHP refused it, or its body fails or stops before the end | `UploadFailedException`, or `StoreException` when the store was already copying it; nothing is left |
+| `remove()` fails after the row is gone | `RemoveException`; the object is an orphan for `filestorage:gc` |
 | `remove()` is refused, or fails before anything is removed | `FileNotRemovedException`; the row and the object are both there |
+| The row can be neither deleted nor read again | The exception of the repository as it is: nobody knows whether the row is there. The object is |
 
 There is no `addMany()`. An atomic batch is impossible over a filesystem or an
 object store, and a method with that name would promise one. Loop over `add()`
@@ -780,7 +781,8 @@ is there in every mode, null where there is nothing to report:
 | `log` | What text mode would have printed |
 
 `verify` exits non-zero on any finding, `backfill-hash` when a row could not be
-read, `gc` when it refused or left a quarantine entry unsettled. `--limit` and
+read, `gc` when it refused, could not list a configured quarantine or left an entry
+of one unsettled. `--limit` and
 `--max-scan` take a positive whole number; zero is refused, not taken for "no limit".
 
 `verify`, `backfill-hash` and `stat` page by id and print where they stopped, so
@@ -838,7 +840,7 @@ finishing what earlier runs left there. Without a quarantine
 | An entry the ledger still knows is put back, unless another collector holds a live lease on it | Recovery of a collector that crashed between the two phases |
 | Every other entry is checked against the rows (matched through the layout) and the `ReferenceCheckerInterface` on every run, whatever its age; a referenced entry is restored at once, with a warning | A release interrupted between quarantine and row deletion leaves a live row over quarantined bytes — the next run gives them back (and, if nothing references the file, finishes the release); a file released by mistake comes back as soon as it is referenced again |
 | Under a bound `FileScopeProviderInterface` that answers a scope, a quarantine entry is restored when a row matches but never purged (warning) | The rows are one tenant's: a miss proves nothing. Purge from an entry point that leaves the provider unbound, or where it answers no scope (`-db`'s `globalMaintenanceAccess`) |
-| One entry that cannot be restored or purged is skipped and counted (JSON `quarantine.failed`); a failed restore after a refused commit or a failed row deletion is a warning, and the next run restores it — the ledger or the row still points at it | One bad entry used to stop the whole quarantine on every run, and one failed restore ended the run |
+| One entry that cannot be restored or purged is skipped and counted (JSON `quarantine.failed`), a collected blob that cannot be purged too; a failed restore after a refused commit or a failed row deletion is a warning, and the next run restores it — the ledger or the row still points at it | One bad entry used to stop the whole quarantine on every run, and one failed restore ended the run |
 | A quarantine that fails half-way puts back what it already moved | A row whose original was half-quarantined would have lost it to the retention |
 | The orphan inventory never contains hidden entries or names with a backslash (no path of a store holds one), and only the `ownedPrefixes` subtrees when the store declares them | The root of a public store is often shared with the application's own files |
 | A key the layout refuses is kept and warned about, never deleted with its directory | A flat key under `DirectoryLayout` used to take its whole fan-out bucket with it |

@@ -743,4 +743,18 @@ final class UploadTest
 
         Assert::same(Upload::fromStream($stream, 'a.txt', $this->factory)->stream(), $stream);
     }
+
+    public function aNonSeekableBodyThatThrowsIsAFailedUpload(): void
+    {
+        $factory = new \Nyholm\Psr7\Factory\Psr17Factory();
+
+        try {
+            Upload::fromStream(Support\UnreadableStream::atRead($factory->createStream('hello'), 1, seekable: false), 'a.txt', $factory);
+            Assert::true(actual: false, message: 'the upload should have failed');
+        } catch (UploadFailedException $e) {
+            Assert::same($e->getMessage(), 'Upload stream cannot be read');
+            Assert::same($e->getCode(), 0);
+            Assert::same($e->getPrevious()?->getMessage(), 'Unable to read from stream');
+        }
+    }
 }

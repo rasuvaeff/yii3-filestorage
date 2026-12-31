@@ -17,9 +17,11 @@ use Rasuvaeff\Yii3Filestorage\Test\MemoryBlobLedger;
 use Rasuvaeff\Yii3Filestorage\Test\MemoryRepository;
 use Testo\Assert;
 use Testo\Codecov\Covers;
+use Testo\Data\DataProvider;
 use Testo\Expect;
 use Testo\Lifecycle\BeforeTest;
 use Testo\Test;
+use Yiisoft\Test\Support\Clock\StaticClock;
 
 #[Test]
 #[Covers(MemoryBlobLedger::class)]
@@ -62,6 +64,39 @@ final class MemoryBlobLedgerTest
 
         Assert::false($first->token->equals($second->token));
         Assert::same($this->ledger->find($this->blob())?->reservationCount, 2);
+    }
+
+    /**
+     * As the database does: a collector that crashed must not lock writers out until the next one comes.
+     */
+    #[DataProvider('leasesProvider')]
+    public function aWriterIsLetInOnceTheLeaseHasExpired(?string $now, bool $letIn): void
+    {
+        $ledger = new MemoryBlobLedger($this->repository, $now === null ? null : new StaticClock($this->at($now)));
+        $ledger->release($ledger->reserve($this->blob(), self::HASH, 0, $this->at('01:00')), $this->at('01:00'));
+        $lease = $ledger->claimForDeletion($this->at('01:00'), $this->at('01:05'));
+        Assert::instanceOf($lease, BlobLease::class);
+
+        try {
+            $ledger->reserve($this->blob(), self::HASH, 0, $this->at('03:00'));
+            Assert::true($letIn);
+        } catch (BlobBusyException) {
+            Assert::false($letIn);
+        }
+
+        $record = $ledger->find($this->blob());
+        Assert::same($record?->state, $letIn ? BlobState::Writing : BlobState::Deleting);
+        Assert::same(!$record?->leaseExpiresAt instanceof \DateTimeImmutable, $letIn);
+        Assert::null($letIn ? $record?->deleteAfter : null);
+        Assert::same($ledger->completeDeletion($lease), !$letIn, 'the old collector must not delete what the writer publishes');
+    }
+
+    public static function leasesProvider(): iterable
+    {
+        yield 'no clock' => [null, false];
+        yield 'before the end' => ['01:04', false];
+        yield 'at the end' => ['01:05', true];
+        yield 'after the end' => ['02:00', true];
     }
 
     public function commitInsertsTheFileRowAndTurnsTheReservationIntoAReference(): void
