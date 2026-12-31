@@ -80,8 +80,9 @@ Implementation: `Storage` (`final readonly`). Throws `PolicyViolationException`
 (and `InvalidArgumentException` for bad metadata/group/caller fields) before
 touching the store, `UploadSizeException` when the group cap is crossed
 mid-copy, `AddException` for anything failing after the write,
-`UploadFailedException` when the upload cannot be read, `RemoveException` when the object survives
-its row, `FileNotRemovedException` when nothing was removed, `ContentTooLargeException`
+`UploadFailedException` when the upload cannot be read (`StoreException` once the store copies it), `RemoveException`
+when the object survives its row, `FileNotRemovedException` when nothing was removed (the raw repository exception
+only when the row can be neither deleted nor read again), `ContentTooLargeException`
 from `content()`.
 
 ```php
@@ -445,8 +446,8 @@ All implement `Exception\FilestorageException`:
 plus `bytesAt()`, `paths()`, `writeCount()`, `corrupt()` (stamps a new path), `touch()`, `isQuarantined()`, `clear()`.
 Its quarantine is a separate in-memory map, always available.
 `MemoryRepository()` — plus `count()`, `all()`, `clear()`.
-`MemoryBlobLedger(RepositoryInterface $repository)` — the full dedup state
-machine in an array, plus `records()`, `clear()`. It does not reproduce
+`MemoryBlobLedger(RepositoryInterface $repository, ?ClockInterface $clock = null)` — the full dedup state
+machine in an array, plus `records()`, `clear()`. With the clock `reserve()` joins a blob whose deletion lease expired. It does not reproduce
 concurrency: a PHP array has no isolation levels.
 
 No clock double ships here. Everything takes a PSR-20 clock; use
@@ -490,7 +491,8 @@ Rules:
    (default `P7D`). Under a bound scope provider that answers a scope such an entry is never purged
    (warning). A ledger implementing `Store\BlobLedgerBatchLookupInterface`
    (`findMany(list<BlobId>): array<key, BlobRecord>`) is asked once per page. One
-   failing entry is skipped and counted (`quarantine.failed`); a failed restore
+   failing entry is skipped and counted (`quarantine.failed`), a collected blob that cannot be purged too; a configured quarantine that cannot be listed
+   is in `errors`, exit non-zero; a failed restore
    is a warning, not the end of the run; a failed quarantine rolls back what it
    moved. Committed blob deletions are purged at once — unless a
    `ReferenceCheckerInterface` is bound: then the entry stays for `--retention`

@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+- **Fixed:** `add()` left a permanent row without its object when the metadata was saved and only the answer of the
+  repository was lost. It takes the row back first now, and deletes the object only when no row points at it: when the
+  repository does not answer at all, the object stays as an orphan for `filestorage:gc` (#73).
+- **Fixed:** `remove()` threw the raw exception of the repository or the ledger. It throws `FileNotRemovedException`
+  when nothing was removed and `RemoveException` when the row is gone; only when the row cannot be read after a failed
+  deletion either, the failure of the repository comes as it is (#73).
+- **Fixed:** an upload whose stream throws while it is read is an `UploadFailedException`, and a `StoreException` when
+  the store was already copying it, instead of the raw `RuntimeException` (#73).
+- **Fixed:** `filestorage:gc` exits non-zero when a configured quarantine cannot be listed (JSON `errors`), and when a
+  collected blob cannot be purged (JSON `quarantine.failed`). Both were only a warning with exit code 0. A local
+  quarantine directory that cannot be read is no longer taken for an empty one (#73).
+- **Fixed:** `Test\MemoryBlobLedger` takes an optional clock and then lets a writer in once the lease of a crashed
+  collector has expired, as the database ledger does (#73).
 - **Internal:** `FileSystemStore` is split into four internal classes, `GcCommand` into one internal class per job of
   a run, and `CheckCommand` into one method per section of its report. No change in behaviour.
 

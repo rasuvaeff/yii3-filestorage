@@ -28,6 +28,7 @@ use Rasuvaeff\Yii3Filestorage\Store\StoredObjectId;
 use Rasuvaeff\Yii3Filestorage\Store\StoreResult;
 use Rasuvaeff\Yii3Filestorage\Stream\LimitedStream;
 use Rasuvaeff\Yii3Filestorage\Upload;
+use RuntimeException;
 use Yiisoft\Files\FileHelper;
 
 /**
@@ -550,13 +551,20 @@ final readonly class FileSystemStore implements
 
     /**
      * @return int<0, max>
+     *
+     * @throws StoreException
      */
     private function measure(Upload $upload): int
     {
         $stream = $upload->stream();
         $counted = 0;
         while (!$stream->eof()) {
-            $chunk = $stream->read(StagingFile::CHUNK);
+            try {
+                $chunk = $stream->read(StagingFile::CHUNK);
+            } catch (RuntimeException $e) {
+                throw new StoreException("Could not read an upload for store \"{$this->root->name}\"", 0, $e);
+            }
+
             if ($chunk === '') {
                 break;
             }

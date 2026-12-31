@@ -23,6 +23,7 @@ use Rasuvaeff\Yii3Filestorage\Store\StoredObject;
 use Rasuvaeff\Yii3Filestorage\Store\StoredObjectId;
 use Rasuvaeff\Yii3Filestorage\Store\StoreResult;
 use Rasuvaeff\Yii3Filestorage\Upload;
+use RuntimeException;
 
 /**
  * Objects in an array, so a consumer can test an upload flow without a disk.
@@ -110,7 +111,12 @@ final class InMemoryStore implements MaintenanceStoreInterface
         $stream = $upload->stream();
         $bytes = '';
         while (!$stream->eof()) {
-            $chunk = $stream->read(self::CHUNK);
+            try {
+                $chunk = $stream->read(self::CHUNK);
+            } catch (RuntimeException $e) {
+                throw new StoreException("Could not read \"{$object->relativePath}\"", 0, $e);
+            }
+
             if ($chunk === '') {
                 if ($stream->eof()) {
                     break;

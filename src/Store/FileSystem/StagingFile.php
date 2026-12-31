@@ -7,6 +7,7 @@ namespace Rasuvaeff\Yii3Filestorage\Store\FileSystem;
 use Psr\Http\Message\StreamInterface;
 use Rasuvaeff\Yii3Filestorage\Exception\StoreException;
 use Rasuvaeff\Yii3Filestorage\Exception\UploadSizeException;
+use RuntimeException;
 
 /**
  * The `.part` file every write of a local store goes through before it is
@@ -78,7 +79,12 @@ final readonly class StagingFile
 
         try {
             while (!$source->eof()) {
-                $chunk = $source->read(self::CHUNK);
+                try {
+                    $chunk = $source->read(self::CHUNK);
+                } catch (RuntimeException $e) {
+                    throw new StoreException("Could not read \"{$relativePath}\"", 0, $e);
+                }
+
                 if ($chunk === '') {
                     if ($source->eof()) {
                         break;

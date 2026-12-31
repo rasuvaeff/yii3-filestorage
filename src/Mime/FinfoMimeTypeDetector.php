@@ -10,6 +10,7 @@ use Override;
 use Rasuvaeff\Yii3Filestorage\Exception\UploadFailedException;
 use Rasuvaeff\Yii3Filestorage\Stream\StreamReader;
 use Rasuvaeff\Yii3Filestorage\Upload;
+use RuntimeException;
 
 /**
  * Sniffs the media type from a bounded prefix of the upload with `ext-fileinfo`.
@@ -52,9 +53,14 @@ final readonly class FinfoMimeTypeDetector implements MimeTypeDetectorInterface
     #[Override]
     public function detect(Upload $upload): ?string
     {
-        $stream = $upload->stream();
-        // Read in full: one read() may legally return a fragment of the window.
-        $bytes = StreamReader::readUpTo($stream, $this->sniffBytes);
+        try {
+            $stream = $upload->stream();
+            // Read in full: one read() may legally return a fragment of the window.
+            $bytes = StreamReader::readUpTo($stream, $this->sniffBytes);
+        } catch (RuntimeException $e) {
+            throw new UploadFailedException('Could not sniff upload: the stream cannot be read', 0, $e);
+        }
+
         // An empty read before the end is a stalled body. Its fragment is not
         // the window: classifying it would put the type of the first bytes
         // that happened to arrive into the row.

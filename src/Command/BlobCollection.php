@@ -33,16 +33,17 @@ final readonly class BlobCollection
     ) {}
 
     /**
-     * @return int|null Null when nothing was counted, which is not the same
-     *         claim as zero: a dry run cannot know how many blobs are
-     *         collectable without claiming them.
+     * @return array{collected: int|null, unpurged: int} `collected` is null when nothing was
+     *         counted, which is not the same claim as zero: a dry run cannot know how many
+     *         blobs are collectable without claiming them. `unpurged` of them are still in
+     *         the quarantine because the store failed.
      */
-    public function collect(SymfonyStyle $io, bool $apply, int $limit): ?int
+    public function collect(SymfonyStyle $io, bool $apply, int $limit): array
     {
         if (!$this->ledger instanceof BlobLedgerInterface) {
             $io->text('No blob ledger is bound, so there are no shared blobs to collect.');
 
-            return null;
+            return ['collected' => null, 'unpurged' => 0];
         }
 
         if (!$apply) {
@@ -53,7 +54,7 @@ final readonly class BlobCollection
             // Claiming writes too, and would take a lease nobody releases.
             $io->text('Dry run: blobs are neither swept nor claimed, so none can be counted here.');
 
-            return null;
+            return ['collected' => null, 'unpurged' => 0];
         }
 
         $now = $this->clock->now();
@@ -66,6 +67,7 @@ final readonly class BlobCollection
         }
 
         $collected = 0;
+        $unpurged = 0;
         $attempts = 0;
 
         // Bounded by attempts, not by successes. A store that is down makes
@@ -172,13 +174,14 @@ final readonly class BlobCollection
                 try {
                     $store->purge($entry);
                 } catch (StoreException $e) {
-                    // Committed; the next run's quarantine sweep purges it.
+                    // Committed; the quarantine sweep purges it after the retention.
+                    $unpurged++;
                     $io->warning(sprintf('Could not purge "%s": %s', $lease->blob->key(), $e->getMessage()));
                 }
             }
         }
 
-        return $collected;
+        return ['collected' => $collected, 'unpurged' => $unpurged];
     }
 
     /**

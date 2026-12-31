@@ -10,6 +10,7 @@ use Psr\Http\Message\StreamInterface;
 use Psr\Http\Message\UploadedFileInterface;
 use Rasuvaeff\Yii3Filestorage\Exception\UploadFailedException;
 use Rasuvaeff\Yii3Filestorage\Exception\UploadTooLargeException;
+use RuntimeException;
 
 /**
  * Ingress value object: an HTTP upload, a stream or a path, all reduced to one
@@ -334,7 +335,12 @@ final readonly class Upload
 
         try {
             while (!$stream->eof()) {
-                $chunk = $stream->read(self::CHUNK);
+                try {
+                    $chunk = $stream->read(self::CHUNK);
+                } catch (RuntimeException $e) {
+                    throw new UploadFailedException('Upload stream cannot be read', 0, $e);
+                }
+
                 if ($chunk === '') {
                     if ($stream->eof()) {
                         break;

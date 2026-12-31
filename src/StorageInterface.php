@@ -59,7 +59,7 @@ interface StorageInterface
      *         the group's cap above, and {@see UploadTooLargeException} from
      *         the ingress (the spool cap, a data URL over its limit).
      * @throws AddException When anything fails after the write; the object is
-     *         removed where it can be identified.
+     *         removed where it can be identified and no row points at it.
      * @throws UploadFailedException When the upload itself could not be read.
      * @throws StoreException When the store could not write.
      * @throws InvalidConfigException When `$storeName` names no registered store.
@@ -86,6 +86,8 @@ interface StorageInterface
      *
      * @throws RemoveException When the row is gone but its object could not be deleted.
      * @throws FileNotRemovedException When nothing was removed: the facade refused, or could not do it.
+     * @throws \Throwable The failure of the repository as it is, when the row could be neither deleted nor
+     *         read again: nobody knows whether it is still there.
      */
     public function remove(string $id): bool;
 

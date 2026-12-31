@@ -38,6 +38,7 @@
         "maglnet/composer-require-checker": "^4.17",
         "nyholm/psr7": "^1.8",
         "ramsey/uuid": "^4.7",
+        "rasuvaeff/property-testing-sim": "^1.1",
         "rasuvaeff/property-testing-testo": "^1.0",
         "rasuvaeff/rector-named-literals": "^1.0",
         "rasuvaeff/understudy": "^1.0",
