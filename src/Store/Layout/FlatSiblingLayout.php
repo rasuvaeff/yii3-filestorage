@@ -85,11 +85,7 @@ final readonly class FlatSiblingLayout implements ObjectLayoutInterface
         }
 
         $directory = $slash === false || $slash === 0 ? null : substr($relativePath, 0, $slash);
-        $base = $matches[1];
-        \assert($base !== '');
 
-        $extension = $matches[2] ?? null;
-
-        return [$directory === '' ? null : $directory, $base, $extension === '' ? null : $extension];
+        return [$directory === '' ? null : $directory, $matches[1], $matches[2] ?? null];
     }
 }
