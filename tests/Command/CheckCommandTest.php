@@ -96,6 +96,24 @@ final class CheckCommandTest
         Assert::string($this->flatten($display))->contains('Name Class Layout Capabilities');
     }
 
+    public function theMachineObjectListsEveryStoreAndGroup(): void
+    {
+        $tester = new CommandTester(new CheckCommand(
+            stores: new StoreRegistry([new InMemoryStore('first', $this->factory), new InMemoryStore('second', $this->factory)]),
+            repository: new MemoryRepository(),
+            policies: new PolicyRegistry(),
+            deliveryPolicies: new DeliveryPolicyRegistry(),
+            knownGroups: ['docs', 'avatars'],
+        ));
+        $tester->execute(['--format' => 'json']);
+
+        $decoded = json_decode($tester->getDisplay(), associative: true, flags: \JSON_THROW_ON_ERROR);
+        Assert::array($decoded);
+
+        Assert::same(array_column($decoded['stores'], 'name'), ['first', 'second']);
+        Assert::same(array_column($decoded['groups'], 'group'), ['*', 'docs', 'avatars']);
+    }
+
     /**
      * The machine object is the whole report in one shape: a dashboard parsing
      * it must get every key with its exact value, and a dropped key or a

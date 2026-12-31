@@ -11,7 +11,11 @@ use Rasuvaeff\Yii3Filestorage\Exception\StoreException;
 use Rasuvaeff\Yii3Filestorage\Path\RandomPathGenerator;
 use Rasuvaeff\Yii3Filestorage\Store\FileSystem\FileSystemStore;
 use Rasuvaeff\Yii3Filestorage\Store\FileSystem\InventoryWalk;
+use Rasuvaeff\Yii3Filestorage\Store\FileSystem\LocalQuarantine;
+use Rasuvaeff\Yii3Filestorage\Store\FileSystem\ObjectInventory;
 use Rasuvaeff\Yii3Filestorage\Store\FileSystem\PublicFileSystemStore;
+use Rasuvaeff\Yii3Filestorage\Store\FileSystem\StagingFile;
+use Rasuvaeff\Yii3Filestorage\Store\FileSystem\StoreRoot;
 use Rasuvaeff\Yii3Filestorage\Store\Layout\FlatSiblingLayout;
 use Rasuvaeff\Yii3Filestorage\Store\StoredObject;
 use Rasuvaeff\Yii3Filestorage\Store\StoredObjectId;
@@ -36,6 +40,10 @@ use Yiisoft\Files\FileHelper;
  */
 #[Test]
 #[Covers(FileSystemStore::class)]
+#[Covers(StoreRoot::class)]
+#[Covers(StagingFile::class)]
+#[Covers(ObjectInventory::class)]
+#[Covers(LocalQuarantine::class)]
 #[Covers(PublicFileSystemStore::class)]
 #[Covers(InventoryWalk::class)]
 final class FileSystemStoreInventoryTest

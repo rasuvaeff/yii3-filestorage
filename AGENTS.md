@@ -291,13 +291,20 @@ asserting only one half lets the operands be swapped undetected.
   (review 1.0 B10) can be seen without timing. A store test that exercises
   the walk carries `#[Covers(InventoryWalk::class)]`, or its mutants count as
   uncovered.
-- **`FileSystemStore` remembers the key directories whose `original.*` it
-  quarantined while other files were inside** (an `ArrayObject`, the class's
-  only state, alive for one process). A derivative that leaves later takes
-  the emptied directory along; without that memory its directory could be a
-  fan-out one, which is never removed. Do not replace the memory with "remove
-  any emptied parent": a writer creates a fan-out directory and then opens its
-  file inside.
+- **`FileSystemStore` is a facade over four `@internal` classes** next to it:
+  `StoreRoot` (containment), `StagingFile` (the `.part` copy), `ObjectInventory`
+  (owned prefixes, listing, members, the sweep of leftovers) and
+  `LocalQuarantine`. Publishing, reads and derivatives stay in the store. The
+  inventory is built before the quarantine, so a bad prefix creates no
+  quarantine directory. A store test covers the classes it exercises with
+  `#[Covers]`, as with the walk.
+- **`LocalQuarantine` remembers the key directories whose `original.*` it
+  quarantined while other files were inside** (an `ArrayObject`, the store's
+  only state, alive for one process: one quarantine object per store). A
+  derivative that leaves later takes the emptied directory along; without that
+  memory its directory could be a fan-out one, which is never removed. Do not
+  replace the memory with "remove any emptied parent": a writer creates a
+  fan-out directory and then opens its file inside.
 - **The names a store uses itself are not names for objects.** `.part` is the
   local store's staging suffix: a target ending in it is refused by `write()`,
   `putIfAbsent()` and `writeDerivative()`, because the inventory never lists

@@ -18,6 +18,10 @@ use Rasuvaeff\Yii3Filestorage\Path\PathGeneratorInterface;
 use Rasuvaeff\Yii3Filestorage\Path\RandomPathGenerator;
 use Rasuvaeff\Yii3Filestorage\Store\DerivativeDescriptor;
 use Rasuvaeff\Yii3Filestorage\Store\FileSystem\FileSystemStore;
+use Rasuvaeff\Yii3Filestorage\Store\FileSystem\LocalQuarantine;
+use Rasuvaeff\Yii3Filestorage\Store\FileSystem\ObjectInventory;
+use Rasuvaeff\Yii3Filestorage\Store\FileSystem\StagingFile;
+use Rasuvaeff\Yii3Filestorage\Store\FileSystem\StoreRoot;
 use Rasuvaeff\Yii3Filestorage\Store\StoredObject;
 use Rasuvaeff\Yii3Filestorage\Tests\Support\ForwardOnlyStream;
 use Rasuvaeff\Yii3Filestorage\Upload;
@@ -33,6 +37,10 @@ use function Rasuvaeff\Understudy\when;
 
 #[Test]
 #[Covers(FileSystemStore::class)]
+#[Covers(StoreRoot::class)]
+#[Covers(StagingFile::class)]
+#[Covers(ObjectInventory::class)]
+#[Covers(LocalQuarantine::class)]
 final class FileSystemStoreTest
 {
     private string $root;
