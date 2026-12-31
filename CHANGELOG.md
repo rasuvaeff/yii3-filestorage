@@ -7,8 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
-- **Internal:** `FileSystemStore` is split into four internal classes, and `CheckCommand` into one method per
-  section of its report. No change in behaviour.
+- **Internal:** `FileSystemStore` is split into four internal classes, `GcCommand` into one internal class per job of
+  a run, and `CheckCommand` into one method per section of its report. No change in behaviour.
 
 ## 1.0.0 — 2026-12-27
 

@@ -166,7 +166,7 @@ trading away something real:
 | Page-size constants | the `500` in every `files($after, 500)`, the `262_144` read size, `iterator_to_array(…, false)`, and the `min`/`max` arithmetic around a remaining budget | Killing them needs fixtures of 500+ rows, and even then most produce identical output — a different page boundary is not a different result. `iterator_to_array`'s preserve-keys flag is unobservable when the result is only iterated |
 | `break` versus `continue` in a cursor-paged walk | the `continue` in every "skip this row" branch of `gc`, `verify` and `backfill-hash` | The cursor is advanced *before* the branch and the outer `while` re-pages from it, so breaking out of the inner loop resumes at the very next row. The two really are equivalent here; the cursor is what makes them so |
 | Filesystem-walk and manifest-append plumbing in `ImportCommand` | `SKIP_DOTS \| UNIX_PATHS` → `&`, `mkdir()`'s mode and its `\|\|`-chain, `fflush()` after `fwrite()`, `trim()` before `json_decode()`, `$done[$path] = true` → `false`, `break`↔`continue` in the walk | Each is unobservable through the command's output. `UNIX_PATHS` only matters on Windows and `SKIP_DOTS` is re-checked by `isFile()`; the `mkdir` chain's three clauses are the standard race-safe form where each fallback reaches the same `null`; `fclose()` flushes, so only a *killed process* can see a missing `fflush` — which is exactly what it is there for; `trim()` and the `"\n"` concatenation protect each other, so removing either leaves the other parsing; `isset()` is true for `false`; and `break`↔`continue` differ only when a skipped entry precedes a kept one, which directory-iteration order does not guarantee on any filesystem |
-| Guards for a store or configuration that is broken | `storeFor()`'s `catch (InvalidConfigException)` in `gc`/`verify`/`backfill-hash`, the `catch (StoreException)` around an orphan delete, `ledgerKnows()`'s `catch (\InvalidArgumentException)`, and the arithmetic in `intdiv($limit, 2) + ($limit % 2)` | Reaching them needs a double that is wrong in one specific way — a registry that throws for a name it just listed, a store whose delete fails only sometimes — and building it means asserting the double's behaviour rather than the command's. The budget split is arithmetic whose off-by-one produces the same observable outcome for every limit a test would use |
+| Guards for a store or configuration that is broken | `storeFor()`'s `catch (InvalidConfigException)` in `GcLookups`/`verify`/`backfill-hash`, the `catch (StoreException)` in `OrphanSweep::quarantineOrphan()`, `GcLookups::ledgerRecord()`'s `catch (\InvalidArgumentException)`, and the arithmetic of the budget split in `GcCommand::execute()` | Reaching them needs a double that is wrong in one specific way — a registry that throws for a name it just listed, a store whose delete fails only sometimes — and building it means asserting the double's behaviour rather than the command's. The budget split is arithmetic whose off-by-one produces the same observable outcome for every limit a test would use |
 | Console option casts and guards | `(bool) $input->getOption('apply')`, and the `isset() && is_string() && !== ''` chain in each `stringOption()` | Symfony already guarantees the type, so only the `!== ''` half is reachable — and that one *is* tested. The rest exists so psalm can narrow without a suppression |
 
 If a change makes a group disappear, raise `minMsi`. If a change adds an escaped
@@ -255,6 +255,14 @@ asserting only one half lets the operands be swapped undetected.
   the token (`SignedPayload::$scopeId`) and `ScopedFileResolverInterface` matches
   it as a second predicate. Disabling the filter is a cross-tenant read of every
   file whose id leaks.
+- **`GcCommand` runs four `@internal` classes in a fixed order:**
+  `QuarantineSweep`, `ApplicationRowRelease`, `BlobCollection`, `OrphanSweep`.
+  The command keeps the options, the refusals, the `--limit` split and the
+  report. `GcLookups` holds what they share and is built once per run: it
+  remembers the warnings printed. Near-duplicates there are deliberate: an
+  unknown `--store` throws (`OrphanSweep`), a row naming a store that is gone
+  does not (`GcLookups::storeFor()`). A `gc` test carries `#[Covers]` for the
+  classes it exercises, or their mutants count as uncovered.
 - **`gc` never unlinks; it quarantines, commits, then purges or restores.**
   Review 2026-11-27 #2: the blob lease guards the ledger row, not the unlink, so
   a collector paused past its lease used to delete bytes a writer re-published
