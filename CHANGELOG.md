@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## Unreleased
+## 1.1.0 — 2026-12-31
 
 - **Fixed:** `add()` left a permanent row without its object when the metadata was saved and only the answer of the
   repository was lost. It takes the row back first now, and deletes the object only when no row points at it: when the
